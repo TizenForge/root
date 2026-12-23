@@ -3,8 +3,8 @@
 The TizenForge Root package has three app entries:
 
 - `<prefix>.root.ui` is the visible owner app with the status and controls.
-- `<prefix>.root.install` is a hidden app with the `root` context. It writes the boot
-  hook when loader can start it with root access.
+- `<prefix>.root.bootstrap` is a hidden owner app. The host CLI starts it through SDB
+  to write the boot hook without opening the UI.
 - `<prefix>.root.service` is the hidden service entry. The boot hook starts its
   library, `libtizenforge_root_service.so`.
 
@@ -30,28 +30,35 @@ sleeps 2 s and starts it again. Service output goes to `/opt/etc/tizenforge-root
 
 ## Installation
 
-The UI starts installation with the `sdb-sync-race` method ([sdb-sync-race.md](sdb-sync-race.md)). If that fails, it writes
-`root-install.request` in the app data folder and starts the hidden
-`<prefix>.root.install` app through loader. The loader's `libtfroot.so` starts this app
-only when the persistent root service is active, and exits with an error when the
-service is inactive. The hidden app reads the request ID, writes the boot hook as root,
-and writes `root-install.status`. The status contains the request ID, the result and an
-error text.
+The visible app and the hidden `<prefix>.root.bootstrap` app both use the
+`sdb-sync-race` method ([sdb-sync-race.md](sdb-sync-race.md)). The UI runs the race
+directly. The host CLI pushes a request file with a random token to
+`/home/owner/share/tmp/sdk_tools/tizenforge-root.bootstrap.request` over SDB, starts
+`<prefix>.root.bootstrap` with `appcmd`, and polls for
+`tizenforge-root.bootstrap.<token>.ok` or `.failed`. The hidden app reads and removes
+the request, runs the race and writes the result. Old result files are removed when a
+new request starts.
 
-The running TV does not run the new hook until the next restart. The UI shows
-`Restart the TV` until the TV restarts and the service answers.
+The installed app writes the boot hook. To make it active, restart the TV. The running
+TV does not run the new hook until the next restart. The UI shows `Restart the TV` until
+the TV restarts and the service answers. The host CLI stops after the hook is installed
+and asks for a restart.
+
 
 ## Running service and removal
 
 The service binds `/run/tizenforge-root.sock` and writes the status file described in
-[service-protocol.md](service-protocol.md). The UI checks the socket every 2 s and
-reads the status file for the right panel.
+[service-protocol.md](service-protocol.md). The UI checks the socket with TFR1 `PING`
+every 2 s and reads the status file for the right panel. Host root access uses TFR1
+`EXEC` for app context switches only; host shell commands and file transfers use SSH
+(Root) on port 22.
 
 Removal sends a restore command through the root service. The command copies the
 vendor backup to a temporary file, sets mode `0777`, moves it over
 `/opt/etc/parseinfo.sh` and runs `sync`. The hook is then gone, but the service
 continues until the TV restarts. The UI shows `Removing root`, then `Restart the TV`
-with `Start with TV` set to `Off`.
+with `Start with TV` set to `Off`. The host CLI `reset` command runs the same restore
+command over SSH (Root) before it removes the packages.
 
 ## Failure and recovery
 

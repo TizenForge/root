@@ -4,15 +4,15 @@ off                   | phase off |
 open-confirm          | phase off | ok
 confirm-install       | phase confirm-install |
 confirm-install-yes   | phase confirm-install | right
-installing            | phase installing; sdb Trying; loader Waiting |
-installing-fallback   | phase installing; sdb Failed; loader Starting |
+installing            | phase installing; sdb Trying |
+installing-failed     | phase installing; sdb Failed |
 pending-reboot        | phase pending-reboot |
 active                | phase active |
 open-remove           | phase active | right ok
 cancel-remove         | phase active | right ok ok
 back-from-remove      | phase active | right ok right back
-failed                | phase failed; error The SDB method failed, and the loader method did not start. |
-failed-close          | phase failed; error The SDB method failed, and the loader method did not start. | right
+failed                | phase failed; error The SDB method failed. |
+failed-close          | phase failed; error The SDB method failed. | right
 failed-remove         | phase failed-remove; error The command exited with code 1: permission denied |
 failed-remove-check   | phase failed-remove | ok
 failed-remove-long    | phase failed-remove; error Removal could not be confirmed. The service did not respond before the request timed out. Check the current status of the TV before trying again. If the problem continues, contact the device administrator and include the time of the request and the error message shown here. |

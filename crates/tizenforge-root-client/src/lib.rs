@@ -1,14 +1,14 @@
 //! Client of the persistent TizenForge root service.
 
 use std::fmt;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tizenforge_root_core::agent::CommandOutput;
 use tizenforge_root_core::service::{
-    self, ExecReplyHeader, PingReply, exec_request, parse_error_line, parse_exec_reply_line,
-    parse_ping_reply, ping_request,
+    self, MAX_ERROR_LEN, PingReply, REPLY_PONG, TAG_ERROR, exec_request, parse_ping_reply,
+    ping_request, read_exec_reply,
 };
 
 /// An error of the root service client.
@@ -78,12 +78,41 @@ impl Client {
         stream
             .write_all(&ping_request())
             .map_err(|e| error(e.to_string()))?;
-        let mut reader = BufReader::new(stream);
-        let line = read_line(&mut reader)?;
-        if let Ok(length) = parse_error_line(&line) {
-            return Err(error(read_error(&mut reader, length)?));
+        let mut header = [0u8; 4];
+        stream
+            .read_exact(&mut header)
+            .map_err(|e| error(e.to_string()))?;
+        if header == TAG_ERROR {
+            let mut length = [0u8; 4];
+            stream
+                .read_exact(&mut length)
+                .map_err(|e| error(e.to_string()))?;
+            let length = u32::from_le_bytes(length) as usize;
+            if length > MAX_ERROR_LEN {
+                return Err(error("the error message is too large"));
+            }
+            let mut message = vec![0u8; length];
+            stream
+                .read_exact(&mut message)
+                .map_err(|e| error(e.to_string()))?;
+            return Err(error(format!(
+                "the root service refused the request: {}",
+                String::from_utf8_lossy(&message)
+            )));
         }
-        parse_ping_reply(&line).map_err(|e| error(e.to_string()))
+        if header != REPLY_PONG {
+            return Err(error("invalid pong reply"));
+        }
+        let mut reply = [0u8; service::PING_REPLY_BYTES];
+        reply[..4].copy_from_slice(&header);
+        stream
+            .read_exact(&mut reply[4..])
+            .map_err(|e| error(e.to_string()))?;
+        let reply = parse_ping_reply(&reply).map_err(|e| error(e.to_string()))?;
+        if reply.uid != 0 {
+            return Err(error(format!("the root service has uid {}", reply.uid)));
+        }
+        Ok(reply)
     }
 
     /// Runs `command` with `timeout` through the root service.
@@ -96,13 +125,16 @@ impl Client {
         stream
             .write_all(&request)
             .map_err(|e| error(e.to_string()))?;
-        let mut reader = BufReader::new(stream);
-        let line = read_line(&mut reader)?;
-        if let Ok(length) = parse_error_line(&line) {
-            return Err(error(read_error(&mut reader, length)?));
+        let output = read_exec_reply(&mut stream).map_err(|e| error(e.to_string()))?;
+        if output.uid != 0 {
+            return Err(error(format!("the root service has uid {}", output.uid)));
         }
-        let header = parse_exec_reply_line(&line).map_err(|e| error(e.to_string()))?;
-        read_output(&mut reader, header)
+        Ok(CommandOutput {
+            exit_code: output.code,
+            timed_out: output.flags & service::FLAG_TIMED_OUT != 0,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
     }
 
     /// Returns true when the service answers a short ping.
@@ -111,41 +143,53 @@ impl Client {
     }
 }
 
-fn read_line(reader: &mut impl BufRead) -> Result<String> {
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| error(e.to_string()))?;
-    if line.is_empty() {
-        return Err(error("the root service closed the connection"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_service_fails_instead_of_blocking() {
+        let client = Client::with_path("/nonexistent/tizenforge-root.sock");
+        let error = client.ping(Duration::from_millis(100)).unwrap_err();
+        assert!(error.to_string().contains("cannot connect"));
     }
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
-}
 
-fn read_error(reader: &mut impl Read, length: usize) -> Result<String> {
-    let mut message = vec![0u8; length];
-    reader
-        .read_exact(&mut message)
-        .map_err(|e| error(e.to_string()))?;
-    Ok(format!(
-        "the root service refused the request: {}",
-        String::from_utf8_lossy(&message)
-    ))
-}
-
-fn read_output(reader: &mut impl Read, header: ExecReplyHeader) -> Result<CommandOutput> {
-    let mut stdout = vec![0u8; header.stdout_len as usize];
-    reader
-        .read_exact(&mut stdout)
-        .map_err(|e| error(e.to_string()))?;
-    let mut stderr = vec![0u8; header.stderr_len as usize];
-    reader
-        .read_exact(&mut stderr)
-        .map_err(|e| error(e.to_string()))?;
-    Ok(CommandOutput {
-        exit_code: header.code,
-        timed_out: header.flags & service::FLAG_TIMED_OUT != 0,
-        stdout,
-        stderr,
-    })
+    #[test]
+    fn a_ping_and_an_exec_round_trip() {
+        use std::os::unix::net::UnixListener;
+        let dir = std::env::temp_dir().join(format!(
+            "tfr1-client-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut ping, _) = listener.accept().unwrap();
+            let mut op = [0u8; 4];
+            ping.read_exact(&mut op).unwrap();
+            assert_eq!(&op, b"PING");
+            ping.write_all(&service::ping_reply(0)).unwrap();
+            let (mut exec, _) = listener.accept().unwrap();
+            let mut header = [0u8; service::EXEC_REQUEST_HEADER_BYTES];
+            exec.read_exact(&mut header).unwrap();
+            let len = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
+            let mut command = vec![0u8; len];
+            exec.read_exact(&mut command).unwrap();
+            assert_eq!(command, b"id -u");
+            exec.write_all(&service::stdout_frame(b"0\n")).unwrap();
+            exec.write_all(&service::exit_frame(0, 0, 0)).unwrap();
+        });
+        let client = Client::with_path(&path);
+        assert!(client.available());
+        let output = client.execute("id -u", Duration::from_secs(2)).unwrap();
+        assert_eq!(output.stdout, b"0\n");
+        assert_eq!(output.exit_code, 0);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

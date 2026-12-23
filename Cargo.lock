@@ -39,7 +39,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -1392,7 +1392,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "windows",
 ]
 
@@ -2081,7 +2081,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "windows-link 0.100.0",
 ]
 
@@ -2326,7 +2326,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7755f08423275157ad1680aaecc9ccb7e0cc633da3240fea2d1522935cc15c72"
 dependencies = [
  "lyon_path",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -2424,7 +2424,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "png",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "windows-sys 0.61.2",
 ]
 
@@ -2450,7 +2450,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "unicode-ident",
 ]
 
@@ -2463,7 +2463,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -4138,11 +4138,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "7b7327c14fbbaded77b23f1429185cf047428534ba6ca9f748e5cc2dcafc32ba"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.22",
 ]
 
 [[package]]
@@ -4158,9 +4158,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "b986a5e7f7af45e778b1dfb9aa98546d812c3bb6b7250d58fefc5014e90b8e7b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4213,6 +4213,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "tizenforge-app"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 dependencies = [
  "libc",
  "log",
@@ -4246,6 +4247,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-root-bootstrap-app"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "tizenforge-app",
+ "tizenforge-root-bootstrap",
+]
+
+[[package]]
 name = "tizenforge-root-client"
 version = "0.1.0"
 dependencies = [
@@ -4263,16 +4273,6 @@ dependencies = [
  "rand_core",
  "rsa",
  "sha2",
-]
-
-[[package]]
-name = "tizenforge-root-install"
-version = "0.1.0"
-dependencies = [
- "libc",
- "log",
- "tizenforge-app",
- "tizenforge-root-bootstrap",
 ]
 
 [[package]]
@@ -4313,6 +4313,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rand_core",
+ "tizenforge-root-client",
  "tizenforge-root-core",
  "tizenforge-root-loopback",
  "tizenforge-root-physmap",
@@ -4349,6 +4350,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-slint"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 dependencies = [
  "fontique",
  "i-slint-core",
@@ -4362,6 +4364,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-sys"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 dependencies = [
  "libc",
  "libloading",
@@ -4370,6 +4373,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-system"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 dependencies = [
  "libc",
  "log",
@@ -4381,10 +4385,12 @@ dependencies = [
 [[package]]
 name = "tizenforge-ui"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 
 [[package]]
 name = "tizenforge-window"
 version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
 dependencies = [
  "glow",
  "khronos-egl",
@@ -4894,7 +4900,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
@@ -4960,7 +4966,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "wgpu-naga-bridge",
  "wgpu-types",
  "windows",

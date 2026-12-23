@@ -66,14 +66,13 @@
                 name = "TizenForge Root";
                 inherit prefix;
               };
-              install = loaderLib.nativeApp {
+              bootstrap = loaderLib.nativeApp {
                 workspace = ./.;
-                package = "tizenforge-root-install";
+                package = "tizenforge-root-bootstrap-app";
                 inherit platform;
                 id = "root";
                 name = "TizenForge Root";
                 inherit prefix;
-                context = "root";
               };
             in
             loaderLib.nativeApp {
@@ -102,7 +101,7 @@
                 "LexendDeca-OFL.txt" = "${pkgs.lexend.src}/OFL.txt";
                 "JetBrainsMono-OFL.txt" = "${pkgs.jetbrains-mono.src}/OFL.txt";
                 "THIRD-PARTY-ui.txt" = "${ui.licenseFolder}/THIRD-PARTY.txt";
-                "THIRD-PARTY-install.txt" = "${install.licenseFolder}/THIRD-PARTY.txt";
+                "THIRD-PARTY-bootstrap.txt" = "${bootstrap.licenseFolder}/THIRD-PARTY.txt";
               };
               metadata."http://samsung.com/tv/metadata/use.network" = "false";
               extraApps = [
@@ -114,11 +113,10 @@
                   metadata."http://samsung.com/tv/metadata/use.network" = "false";
                 }
                 {
-                  appId = "${prefix}.root.install";
+                  appId = "${prefix}.root.bootstrap";
                   name = "TizenForge Root";
                   nodisplay = true;
-                  context = "root";
-                  library = "${install.native}/libtizenforge_root_install.so";
+                  library = "${bootstrap.native}/libtizenforge_root_bootstrap_app.so";
                   metadata."http://samsung.com/tv/metadata/use.network" = "false";
                 }
               ];

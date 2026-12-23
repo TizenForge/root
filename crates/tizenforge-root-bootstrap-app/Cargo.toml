@@ -1,5 +1,5 @@
 [package]
-name = "tizenforge-root-install"
+name = "tizenforge-root-bootstrap-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,6 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
-libc.workspace = true
 tizenforge-app.workspace = true
 tizenforge-root-bootstrap.workspace = true
 log.workspace = true

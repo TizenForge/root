@@ -71,7 +71,9 @@ fn main(app: &Application) -> Result<(), Box<dyn Error>> {
             with(|screen| screen.key(key, repeat));
         }
     });
-    SCREEN.set(Some(Screen::new(ui.clone_strong(), app.clone())));
+    let package = app.package_id().to_string();
+    let data_dir = app.directory_info().data;
+    SCREEN.set(Some(Screen::new(ui.clone_strong(), &package, data_dir)));
     tizenforge_slint::on_app_event(|event| {
         if matches!(event, Event::Resume) {
             with(Screen::refresh);

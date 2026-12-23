@@ -1,5 +1,3 @@
-<img src="icon.svg" alt="" width="96" height="96">
-
 # TizenForge Root
 
 Persistent root access for TizenForge apps on Samsung TVs.
@@ -10,8 +8,8 @@ Persistent root access for TizenForge apps on Samsung TVs.
 
 The package replaces `/opt/etc/parseinfo.sh` with a boot hook. The hook starts a root
 service that loader uses to start apps with a non-owner context. The package has the
-visible app `<prefix>.root.ui`, the hidden root-context app `<prefix>.root.install`,
-and the hidden service entry `<prefix>.root.service`.
+visible app `<prefix>.root.ui`, the hidden owner app `<prefix>.root.bootstrap`, and the
+hidden service entry `<prefix>.root.service`.
 
 ## Build
 

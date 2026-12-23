@@ -22,7 +22,7 @@ The hook is an AWK script with the marker `TIZENFORGE-ROOT-HOOK`. The AWK syntax
 
 `/usr/lib/systemd/system/AT-HUB.service` runs `/opt/etc/parseinfo.sh` as root at boot. The hook repeats the vendor write to `/proc/target_version` from the `Build` and `Model` lines of `/etc/prd_info.ini`. It then starts the supervisor from `tizenforge-root-bootstrap`, and the supervisor starts `libtizenforge_root_service.so` through the .NET host. See [lifecycle.md](lifecycle.md) and [service-protocol.md](service-protocol.md).
 
-The UI saves the vendor hook as `tizenforge-parseinfo.sh.vendor` in the app data folder before it writes the hook. Removal restores this backup through the root service. The new hook starts at the next TV restart.
+The UI and the hidden `<prefix>.root.bootstrap` app save the vendor hook as `tizenforge-parseinfo.sh.vendor` in the app data folder before they write the hook. The host CLI starts the hidden app through an SDB marker in `/home/owner/share/tmp/sdk_tools`. The UI restores this backup through the root service, and `tizenforge reset` restores it over SSH (Root). The new hook starts at the next TV restart.
 
 ## Selection
 

@@ -19,10 +19,6 @@ pub const ROOT_DIR: &str = "/opt/etc/tizenforge-root";
 pub const HOOK_PATH: &str = "/opt/etc/parseinfo.sh";
 /// The backup file name in the app data folder.
 pub const BACKUP_NAME: &str = "tizenforge-parseinfo.sh.vendor";
-/// The request file of the hidden install app.
-pub const INSTALL_REQUEST: &str = "root-install.request";
-/// The status file of the hidden install app.
-pub const INSTALL_STATUS: &str = "root-install.status";
 
 /// The paths that the hook and the bootstrap use.
 #[derive(Debug, Clone)]
@@ -343,68 +339,58 @@ fn cleanup_race(race: &Path, real: &Path) {
     }
 }
 
-/// Writes the request of the hidden install app with a fresh number.
-pub fn write_install_request(data_dir: &Path, id: u64) -> Result<(), String> {
-    write_private(
-        &data_dir.join(INSTALL_REQUEST),
-        format!("{id}\n").as_bytes(),
-        0o644,
-    )
-    .map_err(|e| format!("cannot write the install request: {e}"))
+/// Removes a result file of the marker handshake.
+fn remove_if_present(path: &Path) {
+    let _ = fs::remove_file(path);
 }
 
-/// Reads the number of the install request.
-pub fn read_install_request(data_dir: &Path) -> Option<u64> {
-    fs::read_to_string(data_dir.join(INSTALL_REQUEST))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// The result of the hidden install app.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallStatus {
-    /// The request number.
-    pub done: u64,
-    /// True when the hook is installed.
-    pub ok: bool,
-    /// The error text on failure.
-    pub error: String,
-}
-
-/// Writes the result of the hidden install app.
-pub fn write_install_status(data_dir: &Path, status: &InstallStatus) -> Result<(), String> {
-    let text = format!(
-        "done {}\nresult {}\nerror {}\n",
-        status.done,
-        if status.ok { "ok" } else { "failed" },
-        status.error.replace('\n', " ")
-    );
-    write_private(&data_dir.join(INSTALL_STATUS), text.as_bytes(), 0o644)
-        .map_err(|e| format!("cannot write the install status: {e}"))
-}
-
-/// Reads the result of the hidden install app.
-pub fn read_install_status(data_dir: &Path) -> Option<InstallStatus> {
-    let text = fs::read_to_string(data_dir.join(INSTALL_STATUS)).ok()?;
-    let mut status = InstallStatus {
-        done: 0,
-        ok: false,
-        error: String::new(),
+/// Removes old result files that do not belong to `token`.
+pub fn clean_bootstrap_results(token: &str) {
+    let directory = Path::new(tizenforge_root_core::onboard::STAGING_DIR);
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
     };
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once(' ') else {
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
             continue;
         };
-        match key {
-            "done" => status.done = value.parse().ok()?,
-            "result" => status.ok = value == "ok",
-            "error" => status.error = value.to_string(),
-            _ => {}
+        let Some(rest) = name.strip_prefix(tizenforge_root_core::onboard::RESULT_PREFIX) else {
+            continue;
+        };
+        if !rest.starts_with(token) {
+            let _ = fs::remove_file(entry.path());
         }
     }
-    Some(status)
+}
+
+/// Reads and consumes the marker of the host CLI. Returns the token when the marker was valid.
+pub fn take_bootstrap_request() -> Option<String> {
+    let path = PathBuf::from(tizenforge_root_core::onboard::request_path());
+    let text = fs::read_to_string(&path).ok()?;
+    remove_if_present(&path);
+    let token = text.trim().to_string();
+    tizenforge_root_core::onboard::valid_token(&token).then_some(token)
+}
+
+/// Writes the result of the marker handshake for `token`.
+pub fn write_bootstrap_result(token: &str, ok: bool) {
+    let path = PathBuf::from(tizenforge_root_core::onboard::result_path(token, ok));
+    let data: &[u8] = if ok { b"ok\n" } else { b"failed\n" };
+    if let Err(error) = write_private(&path, data, 0o644) {
+        eprintln!("root bootstrap: cannot write the result: {error}");
+    }
+}
+
+/// Reads the marker, runs the SDB sync race and writes the result. Returns the race result.
+pub fn run_bootstrap(paths: &Paths) -> Result<RaceReport, String> {
+    let Some(token) = take_bootstrap_request() else {
+        return Err("no bootstrap request is present".into());
+    };
+    clean_bootstrap_results(&token);
+    let result = try_sdb_race(paths);
+    write_bootstrap_result(&token, result.is_ok());
+    result
 }
 
 #[cfg(test)]
@@ -461,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn the_root_installer_backs_up_and_restores_the_vendor_script() {
+    fn the_root_hook_backs_up_and_restores_the_vendor_script() {
         let (temp, paths) = test_paths();
         install_hook_root(&paths).unwrap();
         assert!(hook_present(&paths));
@@ -474,22 +460,6 @@ mod tests {
             "#!/bin/bash\necho vendor\n"
         );
         assert!(!hook_present(&paths));
-        drop(temp);
-    }
-
-    #[test]
-    fn install_status_round_trips() {
-        let (temp, paths) = test_paths();
-        assert_eq!(read_install_status(&paths.data_dir), None);
-        write_install_request(&paths.data_dir, 7).unwrap();
-        assert_eq!(read_install_request(&paths.data_dir), Some(7));
-        let status = InstallStatus {
-            done: 7,
-            ok: true,
-            error: "none".into(),
-        };
-        write_install_status(&paths.data_dir, &status).unwrap();
-        assert_eq!(read_install_status(&paths.data_dir), Some(status));
         drop(temp);
     }
 }

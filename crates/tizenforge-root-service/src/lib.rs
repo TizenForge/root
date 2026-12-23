@@ -1,33 +1,36 @@
 //! The persistent TizenForge root service.
 //!
 //! The boot hook starts this library as root through the loader host. It binds a Unix
-//! socket, checks the peer credentials and Smack label, and serves `PING` and `EXEC`.
+//! socket, checks the peer credentials and Smack label, and serves TFR1 `PING` and
+//! streamed `EXEC` requests.
 
 use std::ffi::c_int;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::CommandExt;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tizenforge_root_core::host::{ABI, Host};
-use tizenforge_root_core::process::{CAPTURE_DRAIN_TIMEOUT, Capture, drain, kill_group};
+use tizenforge_root_core::process::{CAPTURE_DRAIN_TIMEOUT, kill_group};
 use tizenforge_root_core::service::{
-    self, EXEC_CAP, FLAG_STDERR_TRUNCATED, FLAG_STDOUT_TRUNCATED, FLAG_TIMED_OUT, MAX_HEADER_LEN,
-    Request, ServiceStatus, error_reply, exec_reply_line, parse_request_line, ping_reply,
-    timeout_duration,
+    self, FLAG_DRAIN_TIMEOUT, FLAG_TIMED_OUT, MAX_COMMAND_LEN, OP_EXEC, OP_PING, ServiceStatus,
+    error_reply, exit_frame, ping_reply, stderr_frame, stdout_frame, timeout_duration,
+    validate_timeout,
 };
 
 const MAX_CONNECTIONS: usize = 16;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_CHUNK: usize = 32 * 1024;
+const STREAM_QUEUE: usize = 32;
 
 /// The entry of the root service library.
 ///
@@ -173,7 +176,7 @@ fn write_status(path: &Path, status: &ServiceStatus) -> io::Result<()> {
     fs::rename(&pending, path)
 }
 
-fn handle(stream: UnixStream) -> io::Result<()> {
+fn handle(mut stream: UnixStream) -> io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let peer = peer(stream.as_raw_fd());
@@ -181,72 +184,47 @@ fn handle(stream: UnixStream) -> io::Result<()> {
         let _ = write_stream(&stream, &error_reply(&message));
         return Ok(());
     }
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut line = Vec::new();
-    read_header(&mut reader, &mut line)?;
-    let line = String::from_utf8_lossy(&line);
-    let request = match parse_request_line(&line) {
-        Ok(request) => request,
-        Err(error) => {
-            let _ = write_stream(&stream, &error_reply(&error.to_string()));
-            return Ok(());
+    let mut operation = [0u8; 4];
+    match stream.read_exact(&mut operation) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    if operation == OP_PING {
+        return write_stream(&stream, &ping_reply(0));
+    }
+    if operation != OP_EXEC {
+        return write_stream(&stream, &error_reply("unknown request"));
+    }
+    let mut header = [0u8; 8];
+    if let Err(error) = stream.read_exact(&mut header) {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            return write_stream(&stream, &error_reply("the request is incomplete"));
         }
+        return Err(error);
+    }
+    let timeout_seconds = u32::from_le_bytes(header[..4].try_into().expect("four-byte slice"));
+    let command_len = u32::from_le_bytes(header[4..8].try_into().expect("four-byte slice"));
+    if let Err(error) = validate_timeout(timeout_seconds) {
+        return write_stream(&stream, &error_reply(&error.to_string()));
+    }
+    if command_len == 0 || command_len as usize > MAX_COMMAND_LEN {
+        return write_stream(&stream, &error_reply("the command length is out of range"));
+    }
+    let mut bytes = vec![0u8; command_len as usize];
+    if let Err(error) = stream.read_exact(&mut bytes) {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            return write_stream(&stream, &error_reply("the request is incomplete"));
+        }
+        return Err(error);
+    }
+    let Ok(command) = String::from_utf8(bytes) else {
+        return write_stream(&stream, &error_reply("the command is not UTF-8"));
     };
-    match request {
-        Request::Ping => write_stream(&stream, ping_reply(0).as_bytes()),
-        Request::Exec {
-            timeout_seconds,
-            command_len,
-        } => {
-            let mut bytes = vec![0u8; command_len as usize];
-            reader.read_exact(&mut bytes)?;
-            let Ok(command) = String::from_utf8(bytes) else {
-                let _ = write_stream(&stream, &error_reply("the command is not UTF-8"));
-                return Ok(());
-            };
-            let output = run_command(&command, timeout_duration(timeout_seconds));
-            let header = exec_reply_line(
-                output.code,
-                output.stdout.len() as u32,
-                output.stderr.len() as u32,
-                output.flags,
-                0,
-            )
-            .map_err(io::Error::other)?;
-            let mut reply = header.into_bytes();
-            reply.extend_from_slice(&output.stdout);
-            reply.extend_from_slice(&output.stderr);
-            write_stream(&stream, &reply)
-        }
+    if command.contains('\0') {
+        return write_stream(&stream, &error_reply("the command contains NUL"));
     }
-}
-
-fn read_header(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<()> {
-    loop {
-        let mut byte = [0u8; 1];
-        match reader.read(&mut byte) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "connection closed",
-                ));
-            }
-            Ok(_) => {
-                if byte[0] == b'\n' {
-                    return Ok(());
-                }
-                if line.len() >= MAX_HEADER_LEN {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "header is too long",
-                    ));
-                }
-                line.push(byte[0]);
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
+    stream_command(&stream, &command, timeout_duration(timeout_seconds))
 }
 
 fn write_stream(mut stream: &UnixStream, bytes: &[u8]) -> io::Result<()> {
@@ -306,14 +284,47 @@ fn authorize(peer: &Peer) -> Result<(), String> {
     }
 }
 
-struct Output {
-    code: i32,
-    flags: u32,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+enum StreamFrame {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
 }
 
-fn run_command(command: &str, timeout: Duration) -> Output {
+fn spawn_reader(
+    mut pipe: impl Read + Send + 'static,
+    stderr: bool,
+    sender: SyncSender<StreamFrame>,
+) {
+    thread::spawn(move || {
+        let mut buffer = [0u8; STREAM_CHUNK];
+        loop {
+            match pipe.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    let data = buffer[..count].to_vec();
+                    let frame = if stderr {
+                        StreamFrame::Stderr(data)
+                    } else {
+                        StreamFrame::Stdout(data)
+                    };
+                    if sender.send(frame).is_err() {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn abort_child(child: &mut Child, child_done: bool) {
+    kill_group(child.id());
+    if !child_done {
+        let _ = child.wait();
+    }
+}
+
+fn stream_command(stream: &UnixStream, command: &str, timeout: Duration) -> io::Result<()> {
     let child = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
@@ -325,72 +336,115 @@ fn run_command(command: &str, timeout: Duration) -> Output {
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
-            return Output {
-                code: 127,
-                flags: 0,
-                stdout: Vec::new(),
-                stderr: format!("cannot start the command: {error}\n").into_bytes(),
-            };
+            write_stream(
+                stream,
+                &stderr_frame(format!("cannot start the command: {error}\n").as_bytes()),
+            )?;
+            return write_stream(stream, &exit_frame(127, 0, 0));
         }
     };
-    let stdout = Capture::start(child.stdout.take().expect("piped stdout"), EXEC_CAP);
-    let stderr = Capture::start(child.stderr.take().expect("piped stderr"), EXEC_CAP);
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (sender, receiver) = mpsc::sync_channel::<StreamFrame>(STREAM_QUEUE);
+    let stdout_sender = sender.clone();
+    let stderr_sender = sender;
+    spawn_reader(stdout, false, stdout_sender);
+    spawn_reader(stderr, true, stderr_sender);
+
     let deadline = Instant::now() + timeout;
+    let mut child_done = false;
     let mut timed_out = false;
+    let mut drain_timed_out = false;
     let mut code = 1;
+    let mut drain_deadline: Option<Instant> = None;
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                code = status
-                    .code()
-                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
-                break;
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill_group(child.id());
+        if !child_done {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    code = status
+                        .code()
+                        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+                    child_done = true;
+                    drain_deadline = Some(Instant::now() + CAPTURE_DRAIN_TIMEOUT);
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        kill_group(child.id());
+                        let _ = child.wait();
+                        code = 124;
+                        timed_out = true;
+                        child_done = true;
+                        drain_deadline = Some(Instant::now() + CAPTURE_DRAIN_TIMEOUT);
+                    }
+                }
+                Err(_) => {
+                    let _ = child.kill();
                     let _ = child.wait();
-                    timed_out = true;
-                    code = 124;
+                    child_done = true;
+                    drain_deadline = Some(Instant::now());
+                }
+            }
+        }
+        let now = Instant::now();
+        if child_done && now >= drain_deadline.expect("child done sets a drain deadline") {
+            drain_timed_out = true;
+            drop(receiver);
+            break;
+        }
+        let wait = if child_done {
+            drain_deadline
+                .expect("child done sets a drain deadline")
+                .saturating_duration_since(now)
+        } else {
+            deadline.saturating_duration_since(now)
+        };
+        match receiver.recv_timeout(wait.min(Duration::from_millis(20))) {
+            Ok(StreamFrame::Stdout(data)) => {
+                if let Err(error) = write_stream(stream, &stdout_frame(&data)) {
+                    abort_child(&mut child, child_done);
+                    return Err(error);
+                }
+            }
+            Ok(StreamFrame::Stderr(data)) => {
+                if let Err(error) = write_stream(stream, &stderr_frame(&data)) {
+                    abort_child(&mut child, child_done);
+                    return Err(error);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                if child_done {
                     break;
                 }
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
+                thread::sleep(Duration::from_millis(10));
             }
         }
     }
-    drain(&[&stdout, &stderr], CAPTURE_DRAIN_TIMEOUT);
-    let out = stdout.snapshot();
-    let err = stderr.snapshot();
     let mut flags = 0;
     if timed_out {
         flags |= FLAG_TIMED_OUT;
     }
-    if out.truncated {
-        flags |= FLAG_STDOUT_TRUNCATED;
+    if drain_timed_out {
+        flags |= FLAG_DRAIN_TIMEOUT;
     }
-    if err.truncated {
-        flags |= FLAG_STDERR_TRUNCATED;
-    }
-    Output {
-        code,
-        flags,
-        stdout: out.data,
-        stderr: err.data,
-    }
+    write_stream(stream, &exit_frame(code, flags, 0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tizenforge_root_core::service::read_exec_reply;
+
+    fn run_stream(command: &str, timeout: Duration) -> service::ExecOutput {
+        let (service_side, client_side) = UnixStream::pair().unwrap();
+        stream_command(&service_side, command, timeout).unwrap();
+        drop(service_side);
+        read_exec_reply(&mut &client_side).unwrap()
+    }
 
     #[test]
-    fn a_command_captures_both_streams() {
-        let output = run_command("printf out; printf err >&2; exit 7", Duration::from_secs(2));
+    fn a_command_streams_both_outputs() {
+        let output = run_stream("printf out; printf err >&2; exit 7", Duration::from_secs(2));
         assert_eq!(output.code, 7);
         assert_eq!(output.stdout, b"out");
         assert_eq!(output.stderr, b"err");
@@ -400,7 +454,7 @@ mod tests {
     #[test]
     fn a_command_times_out_and_stops() {
         let started = Instant::now();
-        let output = run_command("sleep 5", Duration::from_millis(100));
+        let output = run_stream("sleep 5", Duration::from_millis(100));
         assert!(output.flags & FLAG_TIMED_OUT != 0);
         assert_eq!(output.code, 124);
         assert!(started.elapsed() < Duration::from_secs(3));

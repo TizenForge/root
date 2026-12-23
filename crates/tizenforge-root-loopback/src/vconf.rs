@@ -5,7 +5,6 @@ use crate::{Error, Result};
 use std::ffi::{CStr, CString, c_int};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -257,96 +256,31 @@ fn spawn_watchdog(
     })
 }
 
-// Restores the key only while it still holds the override value and no other client uses it.
+// Restores the key while it still holds our override value. The caller holds the key lock for the whole override, so
+// no other TizenForge override runs at the same time. The real host address must come back even when another process
+// holds a loopback connection to sdbd, because a left-over 127.0.0.1 locks the PC out after a restart of the TV.
 fn restore_decision(
     current: Option<&VconfValue>,
     value: &VconfValue,
     original: &VconfValue,
-    loopback_connection: bool,
 ) -> bool {
-    current == Some(value) && value != original && !loopback_connection
+    current == Some(value) && value != original
 }
 
-// Restores the key only while it still holds the override value. An established loopback connection to sdbd means
-// another client, for example Vetro, holds the key at 127.0.0.1, so the key keeps that value.
 fn restore_value(key: &str, value: &VconfValue, original: &VconfValue) -> Result<()> {
     let current = read_value(key, value.kind())?;
-    if current.as_ref() != Some(value) {
-        if let Some(current) = current {
+    if !restore_decision(current.as_ref(), value, original) {
+        if current.as_ref() != Some(value)
+            && let Some(current) = current
+        {
             eprintln!(
                 "vconf {key}: it has {current:?} and not the override, so it keeps that value"
             );
         }
         return Ok(());
     }
-    if value == original {
-        return Ok(());
-    }
-    let loopback_connection = key == DEVELOP_IP && loopback_sdb_connection();
-    if loopback_connection {
-        eprintln!(
-            "vconf {key}: another SDB connection uses the loopback key, so it keeps that value"
-        );
-        return Ok(());
-    }
-    if !restore_decision(current.as_ref(), value, original, loopback_connection) {
-        return Ok(());
-    }
     write_value(key, original)?;
     sync_key(key)
-}
-
-const SDB_PORT: u16 = 26101;
-
-fn loopback_sdb_connection() -> bool {
-    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        for line in text.lines().skip(1) {
-            if connection_uses_loopback_sdb(line) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn connection_uses_loopback_sdb(line: &str) -> bool {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    if fields.len() < 4 || fields[3] != "01" {
-        return false;
-    }
-    let local = parse_endpoint(fields[1]);
-    let remote = parse_endpoint(fields[2]);
-    match (local, remote) {
-        (Some((local_address, local_port)), Some((remote_address, remote_port))) => {
-            (local_port == SDB_PORT && local_address.is_loopback())
-                || (remote_port == SDB_PORT && remote_address.is_loopback())
-        }
-        _ => false,
-    }
-}
-
-fn parse_endpoint(field: &str) -> Option<(IpAddr, u16)> {
-    let (address, port) = field.split_once(':')?;
-    let port = u16::from_str_radix(port, 16).ok()?;
-    let address = match address.len() {
-        8 => {
-            let word = u32::from_str_radix(address, 16).ok()?;
-            IpAddr::V4(Ipv4Addr::from(word.to_le_bytes()))
-        }
-        32 => {
-            let mut bytes = [0u8; 16];
-            for index in 0..4 {
-                let word = u32::from_str_radix(address.get(index * 8..index * 8 + 8)?, 16).ok()?;
-                bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
-            }
-            IpAddr::V6(Ipv6Addr::from(bytes))
-        }
-        _ => return None,
-    };
-    Some((address, port))
 }
 
 fn managed_key(key: &str) -> bool {
@@ -414,7 +348,14 @@ pub fn restore_overrides() -> Result<Vec<String>> {
                 continue;
             }
         };
-        entry.restore()?;
+        // One key that cannot restore must not stop the recovery of the others. The journal file stays, so the next run
+        // tries again.
+        if let Err(error) = entry.restore() {
+            eprintln!(
+                "vconf {key}: the recovery failed, the next restore_overrides tries again: {error}"
+            );
+            continue;
+        }
         keys.push(key);
     }
     Ok(keys)
@@ -778,42 +719,17 @@ mod tests {
     }
 
     #[test]
-    fn the_restore_keeps_values_that_vetro_owns() {
+    fn the_restore_returns_the_host_address() {
         let loopback = VconfValue::String("127.0.0.1".into());
         let lan = VconfValue::String("192.0.2.5".into());
         let other = VconfValue::String("10.0.0.2".into());
-        assert!(restore_decision(Some(&loopback), &loopback, &lan, false));
-        assert!(!restore_decision(
-            Some(&loopback),
-            &loopback,
-            &loopback,
-            false
-        ));
-        assert!(!restore_decision(Some(&other), &loopback, &lan, false));
-        assert!(!restore_decision(Some(&loopback), &loopback, &lan, true));
-        assert!(!restore_decision(None, &loopback, &lan, false));
-    }
-
-    #[test]
-    fn the_sdb_loopback_connection_is_detected() {
-        assert!(parse_endpoint("0100007F:65F5").is_some());
-        let established =
-            "  0: 0100007F:65F5 0100007F:C350 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(connection_uses_loopback_sdb(established));
-        let other_port =
-            "  0: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(!connection_uses_loopback_sdb(other_port));
-        let closed =
-            "  0: 0100007F:65F5 0100007F:C350 06 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(!connection_uses_loopback_sdb(closed));
-        let remote =
-            "  0: 00000000:0000 0100007F:65F5 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(connection_uses_loopback_sdb(remote));
-        let v6 = "  0: 00000000000000000000000001000000:65F5 00000000000000000000000001000000:C350 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(connection_uses_loopback_sdb(v6));
-        let non_loopback =
-            "  0: 0A00000A:65F5 0A000001:C350 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0";
-        assert!(!connection_uses_loopback_sdb(non_loopback));
+        // The key still holds our override, so restore gives the saved host address back.
+        assert!(restore_decision(Some(&loopback), &loopback, &lan));
+        // The user set the loopback, so there is nothing to give back.
+        assert!(!restore_decision(Some(&loopback), &loopback, &loopback));
+        // Another value means the key moved on, so keep it.
+        assert!(!restore_decision(Some(&other), &loopback, &lan));
+        assert!(!restore_decision(None, &loopback, &lan));
     }
 
     #[test]

@@ -23,7 +23,6 @@ struct Scene {
     phase: String,
     error: String,
     sdb: String,
-    loader: String,
     confirm: bool,
     keys: Vec<String>,
 }
@@ -39,7 +38,6 @@ impl Scene {
             phase: "checking".into(),
             error: String::new(),
             sdb: String::new(),
-            loader: String::new(),
             confirm: false,
             keys: keys.split_whitespace().map(str::to_string).collect(),
         };
@@ -54,7 +52,6 @@ impl Scene {
                 "phase" => scene.phase = value,
                 "error" => scene.error = value,
                 "sdb" => scene.sdb = value,
-                "loader" => scene.loader = value,
                 "yes" => scene.confirm = true,
                 _ => panic!("the setting {setting} is unknown"),
             }
@@ -79,7 +76,6 @@ impl Shown {
             &scene.phase,
             &scene.error,
             &scene.sdb,
-            &scene.loader,
             scene.confirm,
         );
         ui.show().unwrap();

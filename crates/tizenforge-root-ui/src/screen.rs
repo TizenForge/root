@@ -4,18 +4,13 @@ use crate::{AppWindow, controls};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tizenforge_app::{AppControl, Application};
-use tizenforge_root_bootstrap::{
-    InstallStatus, Paths, RaceReport, hook_current, read_install_status, restore_command,
-    try_sdb_race, write_install_request,
-};
+use tizenforge_root_bootstrap::{Paths, RaceReport, hook_current, restore_command, try_sdb_race};
 use tizenforge_root_client::Client;
 use tizenforge_root_core::service::{STATUS_VERSION, ServiceStatus, status_path};
 use tizenforge_system::UiSound;
 
 pub const STEP: Duration = Duration::from_millis(250);
 const CHECK: Duration = Duration::from_secs(2);
-const FALLBACK_TIMEOUT: Duration = Duration::from_secs(150);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -75,16 +70,8 @@ enum Task {
     Remove(Result<(), String>),
 }
 
-struct Fallback {
-    id: u64,
-    started: Instant,
-    sdb_error: String,
-}
-
 pub struct Screen {
     ui: AppWindow,
-    app: Option<Application>,
-    package: String,
     paths: Paths,
     phase: Phase,
     focus: usize,
@@ -92,21 +79,17 @@ pub struct Screen {
     failed_remove: bool,
     error: String,
     method_sdb: String,
-    method_loader: String,
     status: Option<ServiceStatus>,
     checking_origin: Option<Phase>,
     sender: Sender<Task>,
     receiver: Receiver<Task>,
-    fallback: Option<Fallback>,
-    next_id: u64,
     last_check: Instant,
 }
 
 impl Screen {
-    pub fn new(ui: AppWindow, app: Application) -> Screen {
-        let package = app.package_id().to_string();
-        let paths = Paths::tv(&package, app.directory_info().data);
-        Screen::with_paths(ui, package, paths, Some(app))
+    pub fn new(ui: AppWindow, package: &str, data_dir: PathBuf) -> Screen {
+        let paths = Paths::tv(package, data_dir);
+        Screen::with_paths(ui, paths)
     }
 
     /// Creates a screen with its own paths for the desktop preview.
@@ -118,23 +101,13 @@ impl Screen {
             PathBuf::from(format!("/opt/usr/apps/{package}")),
             data_dir,
         );
-        Screen::with_paths(ui, package.to_string(), paths, None)
+        Screen::with_paths(ui, paths)
     }
 
-    fn with_paths(
-        ui: AppWindow,
-        package: String,
-        paths: Paths,
-        app: Option<Application>,
-    ) -> Screen {
+    fn with_paths(ui: AppWindow, paths: Paths) -> Screen {
         let (sender, receiver) = mpsc::channel();
-        let next_id = read_install_status(&paths.data_dir)
-            .map(|status| status.done.saturating_add(1))
-            .unwrap_or(1);
         let screen = Screen {
             ui,
-            app,
-            package,
             paths,
             phase: Phase::Checking,
             focus: 0,
@@ -142,13 +115,10 @@ impl Screen {
             failed_remove: false,
             error: String::new(),
             method_sdb: String::new(),
-            method_loader: String::new(),
             status: None,
             checking_origin: None,
             sender,
             receiver,
-            fallback: None,
-            next_id,
             last_check: Instant::now() - CHECK,
         };
         screen.show();
@@ -157,14 +127,7 @@ impl Screen {
 
     /// Sets a screen state for the desktop preview. The TV app does not call this function.
     #[allow(dead_code)]
-    pub fn preview_state(
-        &mut self,
-        phase: &str,
-        error: &str,
-        sdb: &str,
-        loader: &str,
-        confirm_yes: bool,
-    ) {
+    pub fn preview_state(&mut self, phase: &str, error: &str, sdb: &str, confirm_yes: bool) {
         self.failed_remove = false;
         self.phase = match phase {
             "checking" => Phase::Checking,
@@ -189,7 +152,6 @@ impl Screen {
         self.confirm_yes = confirm_yes;
         self.error = error.to_string();
         self.method_sdb = sdb.to_string();
-        self.method_loader = loader.to_string();
         let now = now_seconds();
         self.status = match self.phase {
             Phase::Active | Phase::Removing | Phase::ConfirmRemove => {
@@ -226,22 +188,6 @@ impl Screen {
             match task {
                 Task::Install(result) => self.install_result(result),
                 Task::Remove(result) => self.remove_result(result),
-            }
-        }
-        if self.phase == Phase::Installing
-            && let Some(fallback) = &self.fallback
-        {
-            if let Some(status) = read_install_status(&self.paths.data_dir)
-                && status.done == fallback.id
-            {
-                self.finish_fallback(status);
-            } else if fallback.started.elapsed() >= FALLBACK_TIMEOUT {
-                let message = format!(
-                    "The loader method did not start. The SDB method failed: {}. The loader log is tizenforge-loader.log in the data folder.",
-                    fallback.sdb_error
-                );
-                self.fallback = None;
-                self.fail(message);
             }
         }
     }
@@ -318,60 +264,13 @@ impl Screen {
                     report.cycles
                 );
                 self.method_sdb = "Done".into();
-                self.method_loader = "Not needed".into();
                 self.phase = Phase::PendingReboot;
             }
             Err(error) => {
                 log::warn!("root: SDB race failed: {error}");
                 self.method_sdb = "Failed".into();
-                self.start_fallback(error);
+                self.fail(error);
             }
-        }
-    }
-
-    fn start_fallback(&mut self, sdb_error: String) {
-        self.method_loader = "Starting".into();
-        let id = self.next_id;
-        self.next_id += 1;
-        if let Err(error) = write_install_request(&self.paths.data_dir, id) {
-            self.fail(format!("{sdb_error}. {error}"));
-            return;
-        }
-        let Some(app) = &self.app else {
-            self.fail(format!(
-                "{sdb_error}. The loader method is not available in the preview"
-            ));
-            return;
-        };
-        let id_name = format!("{}.install", self.package);
-        match AppControl::new(id_name).send_launch_request_async(app) {
-            Ok(_) => {
-                self.fallback = Some(Fallback {
-                    id,
-                    started: Instant::now(),
-                    sdb_error,
-                });
-            }
-            Err(error) => {
-                self.fail(format!(
-                    "{sdb_error}. The loader method could not start: {error}"
-                ));
-            }
-        }
-    }
-
-    fn finish_fallback(&mut self, status: InstallStatus) {
-        self.fallback = None;
-        if status.ok {
-            self.method_loader = "Done".into();
-            self.phase = Phase::PendingReboot;
-        } else {
-            self.method_loader = "Failed".into();
-            self.fail(if status.error.is_empty() {
-                "The loader method failed.".into()
-            } else {
-                status.error
-            });
         }
     }
 
@@ -391,8 +290,6 @@ impl Screen {
         self.failed_remove = false;
         self.focus = 0;
         self.method_sdb = "Trying".into();
-        self.method_loader = "Waiting".into();
-        self.fallback = None;
         self.phase = Phase::Installing;
         let paths = self.paths.clone();
         let sender = self.sender.clone();
@@ -525,7 +422,6 @@ impl Screen {
         ui.set_phase(self.phase.value());
         ui.set_error(self.error.as_str().into());
         ui.set_method_sdb(self.method_sdb.as_str().into());
-        ui.set_method_loader(self.method_loader.as_str().into());
         ui.set_confirm_yes(self.confirm_yes);
         ui.set_failed_remove(self.failed_remove);
         let focus = self.focus;

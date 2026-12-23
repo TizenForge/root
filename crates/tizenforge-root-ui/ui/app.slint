@@ -13,7 +13,6 @@ export component AppWindow inherits Window {
     in property <int> phase;
     in property <string> error;
     in property <string> method-sdb;
-    in property <string> method-loader;
     in property <string> last-update;
     in property <string> uptime;
     in property <bool> confirm-yes;
@@ -31,6 +30,7 @@ export component AppWindow inherits Window {
     property <bool> has-secondary: root.view == 1 || root.view == 5 || root.view == 6;
     property <bool> installing: root.view == 3;
     property <bool> busy: root.view == 0 || root.view == 3 || root.view == 8;
+    property <bool> responding: root.view == 5 || root.view == 9;
     property <string> heading: root.view == 0 ? "Checking the TV…"
         : root.view == 1 ? "Root access is off"
         : root.view == 3 ? "Installing root"
@@ -57,11 +57,12 @@ export component AppWindow inherits Window {
         : root.view == 3 ? "Installing"
         : root.view == 4 ? "Stopped"
         : root.view == 8 ? "Removing"
-        : root.view == 5 || root.view == 9 ? "Responding"
+        : root.responding ? "Responding"
         : root.view == 6 ? "Unknown"
         : root.view == 10 ? "No response"
         : "Unknown";
-    property <color> signal-color: root.view == 0 || root.view == 3 || root.view == 5 || root.view == 8 || root.view == 9 ? Theme.info
+    property <color> signal-color: root.responding ? Theme.good
+        : root.busy ? Theme.info
         : root.view == 6 || root.view == 10 ? Theme.accent
         : Theme.dim;
     property <string> start-with-tv: root.view == 0 ? "Checking"
@@ -219,7 +220,7 @@ export component AppWindow inherits Window {
             y: 148px;
             width: parent.width - 104px;
             icon: 0;
-            label: root.installing ? "SDB method" : "Last update";
+            label: root.installing ? "Method" : "Last update";
             value: root.installing ? root.method-sdb : root.last-update;
         }
         ServiceRow {
@@ -227,8 +228,8 @@ export component AppWindow inherits Window {
             y: 260px;
             width: parent.width - 104px;
             icon: 1;
-            label: root.installing ? "Loader method" : "Uptime";
-            value: root.installing ? root.method-loader : root.uptime;
+            label: "Uptime";
+            value: root.uptime;
         }
         ServiceRow {
             x: 52px;
