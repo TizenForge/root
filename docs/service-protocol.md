@@ -90,6 +90,10 @@ heartbeat 1790000005
 32 bits. The parser rejects missing, duplicate and unknown fields. It also rejects a
 version other than 1, a zero process ID and a heartbeat before `started`.
 
+At boot the TV clock can be unset until it syncs. The service computes `started` on
+each heartbeat as the current time minus the monotonic time since the service start.
+A clock change therefore corrects `started` at the next heartbeat.
+
 A heartbeat is fresh when it is no more than 15 s old and no more than 2 s in the
 future. The parser does not use the clock of a PC or another host.
 

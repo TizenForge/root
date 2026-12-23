@@ -82,6 +82,7 @@ fn run(socket: &str) -> io::Result<()> {
     let uid = unsafe { libc::geteuid() };
     let status_path = service::status_path();
     let started = now_seconds();
+    let start_instant = Instant::now();
     let pid = std::process::id();
     let mut reported = false;
     let status = ServiceStatus {
@@ -99,12 +100,15 @@ fn run(socket: &str) -> io::Result<()> {
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_secs(service::STATUS_HEARTBEAT_SECONDS));
+            // The TV clock can change after a start, at boot in particular. Subtract the monotonic uptime
+            // from the current clock, so a clock sync corrects `started` on the next heartbeat.
+            let heartbeat = now_seconds();
             let status = ServiceStatus {
                 version: service::STATUS_VERSION,
                 uid,
                 pid,
-                started,
-                heartbeat: now_seconds(),
+                started: heartbeat.saturating_sub(start_instant.elapsed().as_secs()),
+                heartbeat,
             };
             if let Err(error) = write_status(&heartbeat_path, &status) {
                 if !reported {
