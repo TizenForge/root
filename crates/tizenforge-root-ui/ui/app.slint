@@ -43,13 +43,13 @@ export component AppWindow inherits Window {
     property <string> description: root.view == 0 ? "Waiting for the service to respond."
         : root.view == 1 ? "Turning on root access requires a TV restart."
         : root.view == 3 ? "Writing the boot hook. The TV must restart after the installation."
-        : root.view == 4 ? "Root starts after the TV restarts. Open this app again to check the status."
+        : root.view == 4 ? "Hold the power button of the remote until the TV restarts. Standby is not a restart."
         : root.view == 5 ? "Apps with root access have full control of this TV."
         : root.view == 6 ? (root.error != "" ? root.error
             : root.failed-remove ? "We couldn't confirm removal. Check the current state before trying again."
             : "The root service did not start. Check the TV status and try again.")
         : root.view == 8 ? "Restoring the vendor boot script. The service stops after the TV restarts."
-        : root.view == 9 ? "The service is still running. Restart the TV to finish removing access."
+        : root.view == 9 ? "The service is still running. Hold the power button of the remote until the TV restarts."
         : root.view == 10 ? "The service stopped answering. Check again before making changes."
         : "";
     property <string> signal-text: root.view == 0 ? "Checking"
