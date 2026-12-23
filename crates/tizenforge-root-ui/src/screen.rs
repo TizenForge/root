@@ -9,6 +9,8 @@ use tizenforge_root_bootstrap::{
 };
 use tizenforge_root_client::Client;
 use tizenforge_root_core::service::{STATUS_VERSION, ServiceStatus, status_path};
+use tizenforge_root_physmap::{monitor_only_firmware, root_current_process_for};
+use tizenforge_root_shell::shell::{RootBackend, install_boot_hook_loopback, selected_backend};
 use tizenforge_system::UiSound;
 
 pub const STEP: Duration = Duration::from_millis(250);
@@ -67,9 +69,58 @@ impl Phase {
     }
 }
 
+enum Installed {
+    Physmap(String),
+    Legacy,
+    SdbRace(RaceReport),
+}
+
 enum Task {
-    Install(Result<RaceReport, String>),
+    Install(Result<Installed, String>),
     Remove(Result<(), String>),
+}
+
+fn install_physmap(paths: &Paths) -> Result<Installed, String> {
+    let report = root_current_process_for(paths).map_err(|error| {
+        log::warn!(
+            "root: physmap failed: {}\n{}",
+            error.message(),
+            error.report()
+        );
+        format!("physmap failed: {}", error.message())
+    })?;
+    if monitor_only_firmware() {
+        log::warn!("root: monitor-only firmware; physmap skipped the hook: {report}");
+        return Err("monitor-only firmware; physmap skipped the boot hook".into());
+    }
+    if !hook_installed(paths) {
+        log::warn!("root: physmap did not install the hook: {report}");
+        return Err("physmap did not install the boot hook".into());
+    }
+    Ok(Installed::Physmap(report))
+}
+
+fn install_legacy(paths: &Paths) -> Result<(), String> {
+    install_boot_hook_loopback(paths, &|message| log::warn!("root: {message}"))?;
+    if !hook_installed(paths) {
+        return Err("the legacy root route did not install the boot hook".into());
+    }
+    Ok(())
+}
+
+fn install_hook(paths: &Paths) -> Result<Installed, String> {
+    match selected_backend() {
+        RootBackend::Physmap => match install_physmap(paths) {
+            Ok(installed) => return Ok(installed),
+            Err(error) => log::warn!("root: trying the SDB sync race after {error}"),
+        },
+        RootBackend::Archive | RootBackend::VddebugMenu => match install_legacy(paths) {
+            Ok(()) => return Ok(Installed::Legacy),
+            Err(error) => log::warn!("root: trying the SDB sync race after {error}"),
+        },
+        RootBackend::SdbSyncRace => {}
+    }
+    try_sdb_race(paths).map(Installed::SdbRace)
 }
 
 pub struct Screen {
@@ -257,9 +308,19 @@ impl Screen {
         self.last_check = Instant::now() - CHECK;
     }
 
-    fn install_result(&mut self, result: Result<RaceReport, String>) {
+    fn install_result(&mut self, result: Result<Installed, String>) {
         match result {
-            Ok(report) => {
+            Ok(Installed::Physmap(report)) => {
+                log::info!("root: physmap wrote the hook: {report}");
+                self.method_sdb = "Done".into();
+                self.phase = Phase::PendingReboot;
+            }
+            Ok(Installed::Legacy) => {
+                log::info!("root: the legacy root route wrote the hook");
+                self.method_sdb = "Done".into();
+                self.phase = Phase::PendingReboot;
+            }
+            Ok(Installed::SdbRace(report)) => {
                 log::info!(
                     "root: SDB race wrote the hook in {} attempts with {} cycles",
                     report.attempts,
@@ -269,7 +330,7 @@ impl Screen {
                 self.phase = Phase::PendingReboot;
             }
             Err(error) => {
-                log::warn!("root: SDB race failed: {error}");
+                log::warn!("root: hook install failed: {error}");
                 self.method_sdb = "Failed".into();
                 self.fail(error);
             }
@@ -292,12 +353,17 @@ impl Screen {
         self.error.clear();
         self.failed_remove = false;
         self.focus = 0;
-        self.method_sdb = "Trying".into();
+        self.method_sdb = match selected_backend() {
+            RootBackend::Physmap => "Physmap".into(),
+            RootBackend::Archive => "Archive".into(),
+            RootBackend::VddebugMenu => "Debug menu".into(),
+            RootBackend::SdbSyncRace => "SDB race".into(),
+        };
         self.phase = Phase::Installing;
         let paths = self.paths.clone();
         let sender = self.sender.clone();
         std::thread::spawn(move || {
-            let result = try_sdb_race(&paths);
+            let result = install_hook(&paths);
             let _ = sender.send(Task::Install(result));
         });
     }

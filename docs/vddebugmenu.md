@@ -4,15 +4,16 @@ This page records the Tizen 10 `vddebugmenu` backend of `tizenforge-root-shell`.
 
 The TizenForge Root package uses the persistent root service from the boot hook.
 The loader's `libtfroot.so` uses only that service. The `tizenforge-root-shell`
-crate keeps this backend for the TizenForge Root tools. After the root agent connects,
-`RootShell` installs the boot hook and saves the vendor backup when the TizenForge
-Root package is present. See [lifecycle.md](lifecycle.md) and
-[service-protocol.md](service-protocol.md).
+crate keeps this backend for the TizenForge Root tools and for firmware with a build date
+before November 2026 on Tizen 10. The UI and the hidden bootstrap app start the agent
+through the TV-local SDB loopback. After the root agent connects, `RootShell` installs
+the boot hook and saves the vendor backup when the TizenForge Root package is present.
+See [lifecycle.md](lifecycle.md) and [service-protocol.md](service-protocol.md).
 
 ## Platform selection and fallback
 
 - Platform selection reads `/etc/tizen-release` (`VERSION = ...` or `Tizen10/TV ...`). Major 10 selects `vddebugmenu`, other numeric majors use the archive route, and an unknown version keeps the archive default.
-- The selection first uses the `TIZENFORGE_ROOT_BACKEND` override (`archive`, `vddebugmenu`, `physmap` or `sdb-sync-race`). It then checks the physmap firmware allowlist. A build date in November 2026 selects `sdb-sync-race`. Other firmware uses the platform selection.
+- The selection first uses the `TIZENFORGE_ROOT_BACKEND` override (`archive`, `vddebugmenu`, `physmap` or `sdb-sync-race`). It then checks the physmap firmware allowlist. A build date before November 2026 uses the platform selection. Other firmware uses `sdb-sync-race` as the fallback.
 - On Tizen 6-9, a failed archive preflight or an appinstall `.NET` gate refusal retries once through the debug menu.
 - The `vddebugmenu` route skips the archive preflight and selects only the .NET runtime.
 

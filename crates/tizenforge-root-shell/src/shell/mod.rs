@@ -24,4 +24,7 @@ mod vddebug;
 pub use error::*;
 pub use host::DotnetHost;
 pub use platform::{RootBackend, select_backend, selected_backend};
-pub use root::{RootShell, cleanup_session, start_session_with_key_file};
+pub use root::{
+    RootShell, cleanup_session, install_boot_hook_loopback, install_boot_hook_via_legacy_route,
+    start_session_with_key_file,
+};

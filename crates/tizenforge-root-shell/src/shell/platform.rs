@@ -35,22 +35,38 @@ pub(crate) fn backend_for_firmware(value: Option<&str>) -> Option<RootBackend> {
     }
 }
 
-/// Returns true for a firmware build released in November 2026.
+/// The first firmware build month that uses the SDB sync race instead of the legacy routes.
+const SDB_RACE_BUILD: (u32, u32) = (2026, 11);
+
+/// Returns the year and month of the build date in a build string.
 ///
 /// Build values contain the release date, for example `TIZEN-TRUNK2023-PontusM-HOTFIX-RELEASE_20261113.2`.
-pub(crate) fn is_november_2026_update(build: Option<&str>) -> bool {
-    let Some(build) = build else {
-        return false;
-    };
+pub(crate) fn build_month(build: &str) -> Option<(u32, u32)> {
+    let digits: String = build.chars().filter(char::is_ascii_digit).collect();
+    let bytes = digits.as_bytes();
+    for window in bytes.windows(8) {
+        let text = std::str::from_utf8(window).ok()?;
+        let year = text[0..4].parse::<u32>().ok()?;
+        let month = text[4..6].parse::<u32>().ok()?;
+        let day = text[6..8].parse::<u32>().ok()?;
+        if (1990..=2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day) {
+            return Some((year, month));
+        }
+    }
+    None
+}
+
+/// Returns true for a firmware build released before November 2026.
+pub(crate) fn is_before_november_2026(build: Option<&str>) -> bool {
     build
-        .split(|character: char| !character.is_ascii_digit())
-        .any(|part| part.len() >= 8 && part.starts_with("202611"))
+        .and_then(build_month)
+        .is_some_and(|date| date < SDB_RACE_BUILD)
 }
 
 /// Chooses the root backend from the environment override, the firmware version, the build and the platform version.
 ///
-/// The physmap firmware allowlist takes priority over the November 2026 firmware rule, as in Vetro 0.7.7.
-/// The November 2026 rule selects the SDB sync race. The archive route stays the default for unknown firmware.
+/// The physmap firmware allowlist takes priority over the build rule, as in Vetro 0.7.7.
+/// A build before November 2026 uses the legacy platform routes. Other firmware uses the SDB sync race fallback.
 pub fn select_backend(
     platform_version: Option<&str>,
     firmware: Option<&str>,
@@ -67,10 +83,10 @@ pub fn select_backend(
     if let Some(backend) = backend_for_firmware(firmware) {
         return backend;
     }
-    if is_november_2026_update(build) {
-        return RootBackend::SdbSyncRace;
+    if is_before_november_2026(build) {
+        return backend_for_platform_version(platform_version);
     }
-    backend_for_platform_version(platform_version)
+    RootBackend::SdbSyncRace
 }
 
 /// Selects the root backend for this TV.
@@ -254,29 +270,41 @@ mod tests {
     }
 
     #[test]
-    fn november_2026_build_selects_the_sdb_sync_race() {
+    fn november_2026_and_newer_builds_select_the_sdb_sync_race() {
         let firmware = Some("T-PTMCDEUC-2005.3");
         let build = Some("TIZEN-TRUNK2023-PontusM-HOTFIX-RELEASE_20261113.2");
-        assert!(is_november_2026_update(build));
-        assert!(!is_november_2026_update(Some(
+        assert_eq!(
+            build_month("TIZEN-TRUNK2023-RELEASE_20251113.2"),
+            Some((2025, 11))
+        );
+        assert_eq!(
+            build_month("TIZEN-TRUNK2023-RELEASE_20261113.2"),
+            Some((2026, 11))
+        );
+        assert_eq!(build_month("T-PTMCDEUC-REL-202612011302"), Some((2026, 12)));
+        assert_eq!(build_month("not a date"), None);
+        assert!(is_before_november_2026(Some(
             "TIZEN-TRUNK2023-RELEASE_20261031.1"
         )));
-        assert!(!is_november_2026_update(Some(
-            "TIZEN-TRUNK2023-RELEASE_20251113.2"
+        assert!(!is_before_november_2026(build));
+        assert!(!is_before_november_2026(Some(
+            "TIZEN-TRUNK2023-RELEASE_20261201.1"
         )));
-        assert!(!is_november_2026_update(None));
-        assert_eq!(
-            select_backend(Some("7.0.0"), firmware, build, None),
-            RootBackend::SdbSyncRace
-        );
-        assert_eq!(
-            select_backend(Some("10.0.0"), firmware, build, None),
-            RootBackend::SdbSyncRace
-        );
+        assert!(!is_before_november_2026(None));
+        for build in [build, Some("TIZEN-TRUNK2023-RELEASE_20261201.1"), None] {
+            assert_eq!(
+                select_backend(Some("7.0.0"), firmware, build, None),
+                RootBackend::SdbSyncRace
+            );
+            assert_eq!(
+                select_backend(Some("10.0.0"), firmware, build, None),
+                RootBackend::SdbSyncRace
+            );
+        }
     }
 
     #[test]
-    fn other_firmware_keeps_the_platform_selection() {
+    fn older_firmware_keeps_the_legacy_platform_selection() {
         let build = Some("TIZEN-TRUNK2023-RELEASE_20251113.2");
         assert_eq!(
             select_backend(Some("10.0.0"), Some("T-PTMCDEUC-2024"), build, None),
@@ -286,7 +314,14 @@ mod tests {
             select_backend(Some("7.0.0"), Some("T-PTMCDEUC-2024"), build, None),
             RootBackend::Archive
         );
-        assert_eq!(select_backend(None, None, None, None), RootBackend::Archive);
+        assert_eq!(
+            select_backend(None, Some("T-PTMCDEUC-2024"), build, None),
+            RootBackend::Archive
+        );
+        assert_eq!(
+            select_backend(None, None, None, None),
+            RootBackend::SdbSyncRace
+        );
     }
 
     #[test]

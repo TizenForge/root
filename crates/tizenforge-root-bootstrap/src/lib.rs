@@ -494,21 +494,30 @@ pub fn write_bootstrap_result(token: &str, ok: bool) {
     }
 }
 
-/// Reads the marker, runs the SDB sync race, calls `after`, and writes the result.
-pub fn run_bootstrap(
+/// Reads the marker, runs `install`, calls `after`, and writes the result.
+pub fn run_bootstrap_with(
     paths: &Paths,
+    install: impl FnOnce(&Paths) -> Result<RaceReport, String>,
     after: impl FnOnce(&tizenforge_root_core::marker::Request) -> Result<(), String>,
 ) -> Result<RaceReport, String> {
     let Some(request) = take_bootstrap_request() else {
         return Err("no bootstrap request is present".into());
     };
     clean_bootstrap_results(&request.token);
-    let result = try_sdb_race(paths).and_then(|report| {
+    let result = install(paths).and_then(|report| {
         after(&request)?;
         Ok(report)
     });
     write_bootstrap_result(&request.token, result.is_ok());
     result
+}
+
+/// Reads the marker, runs the SDB sync race, calls `after`, and writes the result.
+pub fn run_bootstrap(
+    paths: &Paths,
+    after: impl FnOnce(&tizenforge_root_core::marker::Request) -> Result<(), String>,
+) -> Result<RaceReport, String> {
+    run_bootstrap_with(paths, try_sdb_race, after)
 }
 
 #[cfg(test)]

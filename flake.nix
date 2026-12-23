@@ -65,6 +65,7 @@
                 id = "root";
                 name = "TizenForge Root";
                 inherit prefix;
+                env = { TIZENFORGE_ROOT_PAYLOAD_DIR = "${payload}"; };
               };
               bootstrap = loaderLib.nativeApp {
                 workspace = ./.;
@@ -73,6 +74,7 @@
                 id = "root";
                 name = "TizenForge Root";
                 inherit prefix;
+                env = { TIZENFORGE_ROOT_PAYLOAD_DIR = "${payload}"; };
               };
             in
             loaderLib.nativeApp {

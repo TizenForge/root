@@ -17,6 +17,8 @@ tizenforge-app.workspace = true
 tizenforge-slint.workspace = true
 tizenforge-system.workspace = true
 tizenforge-root-bootstrap.workspace = true
+tizenforge-root-physmap.workspace = true
+tizenforge-root-shell.workspace = true
 tizenforge-root-client.workspace = true
 tizenforge-root-core.workspace = true
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg"] }

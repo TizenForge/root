@@ -21,6 +21,7 @@ tizenforge-sdb = { git = "https://github.com/TizenForge/sdb.git" }
 tizenforge-sdb-loopback = { git = "https://github.com/TizenForge/sdb.git" }
 tizenforge-root-bootstrap = { path = "crates/tizenforge-root-bootstrap" }
 tizenforge-root-client = { path = "crates/tizenforge-root-client" }
+tizenforge-root-shell = { path = "crates/tizenforge-root-shell" }
 log = "0.4"
 libc = "0.2"
 

@@ -50,34 +50,28 @@ impl Drop for RootShell {
 impl RootShell {
     /// Starts a root agent on the TV through the SDB connection `sdb`.
     pub fn start(sdb: &Sdb) -> Result<RootShell> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let port = listener.local_addr()?.port();
-        let secret = random_bytes::<32>()?;
-        let package = format!("archive-root-{}", hex_encode(&random_bytes::<8>()?));
-        bootstrap_with_fallback(sdb, &package, |sdb, backend, paced| {
-            bootstrap(sdb, backend, &package, port, &secret, paced)
-        })?;
-        let connection = match agent::accept_agent(&listener, &secret, START_TIMEOUT) {
-            Ok(connection) => connection,
-            Err(error) => {
-                let _ = cleanup_package(&package);
-                return Err(error);
-            }
-        };
-        let mut shell = RootShell {
-            connection,
-            package,
-            stopped: false,
-        };
+        let mut shell = RootShell::start_agent(sdb)?;
         // The legacy route keeps the persistent root service after this shell ends when its package is installed.
         let _ = shell.install_boot_hook();
         Ok(shell)
     }
 
+    fn start_agent(sdb: &Sdb) -> Result<RootShell> {
+        launch_agent(sdb)?.accept()
+    }
+
     /// Saves the vendor boot hook and writes the TizenForge boot hook through this root session.
     pub fn install_boot_hook(&mut self) -> Result<()> {
         let paths = tizenforge_root_bootstrap::Paths::default_tv();
-        let script = tizenforge_root_bootstrap::install_script(&paths);
+        self.install_boot_hook_for(&paths)
+    }
+
+    /// Saves the vendor boot hook and writes the TizenForge boot hook at `paths` through this root session.
+    pub fn install_boot_hook_for(
+        &mut self,
+        paths: &tizenforge_root_bootstrap::Paths,
+    ) -> Result<()> {
+        let script = tizenforge_root_bootstrap::install_script(paths);
         let output = self.run_with_timeout(&script, Duration::from_secs(30))?;
         if output.timed_out {
             return Err(agent_error("the boot hook install timed out"));
@@ -115,6 +109,79 @@ impl RootShell {
         self.stopped = true;
         result
     }
+}
+
+struct PendingAgent {
+    listener: TcpListener,
+    secret: [u8; 32],
+    package: String,
+}
+
+fn launch_agent(sdb: &Sdb) -> Result<PendingAgent> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let secret = random_bytes::<32>()?;
+    let package = format!("archive-root-{}", hex_encode(&random_bytes::<8>()?));
+    bootstrap_with_fallback(sdb, &package, |sdb, backend, paced| {
+        bootstrap(sdb, backend, &package, port, &secret, paced)
+    })?;
+    Ok(PendingAgent {
+        listener,
+        secret,
+        package,
+    })
+}
+
+impl PendingAgent {
+    fn accept(self) -> Result<RootShell> {
+        let connection = match agent::accept_agent(&self.listener, &self.secret, START_TIMEOUT) {
+            Ok(connection) => connection,
+            Err(error) => {
+                let _ = cleanup_package(&self.package);
+                return Err(error);
+            }
+        };
+        Ok(RootShell {
+            connection,
+            package: self.package,
+            stopped: false,
+        })
+    }
+}
+
+/// Starts a root agent through the archive or debug menu route and installs the boot hook with `paths`.
+pub fn install_boot_hook_via_legacy_route(
+    sdb: &Sdb,
+    paths: &tizenforge_root_bootstrap::Paths,
+) -> Result<()> {
+    let mut shell = RootShell::start_agent(sdb)?;
+    let result = shell.install_boot_hook_for(paths);
+    let stop = shell.stop();
+    result.and(stop)
+}
+
+/// Connects to the TV-local SDB service, starts a legacy root agent and installs the boot hook with `paths`.
+///
+/// The archive route targets old firmware and saves the vendor boot hook backup as root.
+/// The debug menu route targets Tizen 10. The loopback vconf override ends before the agent connects.
+pub fn install_boot_hook_loopback(
+    paths: &tizenforge_root_bootstrap::Paths,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
+    let loopback = tizenforge_sdb_loopback::connect_restoring(log)?;
+    let launched = launch_agent(loopback.sdb());
+    if let Err(error) = loopback.close() {
+        log(&format!("warning: cannot restore the vconf key: {error}"));
+    }
+    let pending = launched.map_err(|error| format!("the legacy root route failed: {error}"))?;
+    let mut shell = pending
+        .accept()
+        .map_err(|error| format!("the legacy root route failed: {error}"))?;
+    let result = shell.install_boot_hook_for(paths);
+    let stop = shell.stop();
+    result
+        .and(stop)
+        .map_err(|error| format!("the legacy root route failed: {error}"))
 }
 
 /// Starts the persistent root session daemon and reuses the PKCS#8 RSA key in `key_file`.

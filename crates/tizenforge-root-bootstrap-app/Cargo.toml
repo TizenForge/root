@@ -16,4 +16,6 @@ workspace = true
 tizenforge-app.workspace = true
 tizenforge-packages.workspace = true
 tizenforge-root-bootstrap.workspace = true
+tizenforge-root-physmap.workspace = true
+tizenforge-root-shell.workspace = true
 log.workspace = true

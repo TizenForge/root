@@ -22,7 +22,9 @@ The hook is an AWK script with the marker `TIZENFORGE-ROOT-HOOK`. The AWK syntax
 
 `/usr/lib/systemd/system/AT-HUB.service` runs `/opt/etc/parseinfo.sh` as root at boot. The hook repeats the vendor write to `/proc/target_version` from the `Build` and `Model` lines of `/etc/prd_info.ini`. It then starts the supervisor from `tizenforge-root-bootstrap`, and the supervisor starts `libtizenforge_root_service.so` through the .NET host. See [lifecycle.md](lifecycle.md) and [service-protocol.md](service-protocol.md).
 
-The owner app cannot read `/opt/etc/parseinfo.sh`, because Smack denies the read. The UI and the hidden `<prefix>.root.bootstrap` app overwrite it without a backup and verify the new hook with SDB `sync:` STAT. Removal restores the backup when one exists, or a fallback AWK hook that repeats the `/proc/target_version` write. The host CLI starts the hidden app through an SDB marker in `/home/owner/share/tmp/sdk_tools`. The new hook starts at the next TV restart. The legacy root routes in `tizenforge-root-shell` and `tizenforge-root-physmap` install the hook as root, so they save the vendor backup first.
+The owner app cannot read `/opt/etc/parseinfo.sh`, because Smack denies the read. The `sdb-sync-race` method overwrites the hook without a backup and verifies the new hook with SDB `sync:` STAT. Removal restores the backup when one exists, or a fallback AWK hook that repeats the `/proc/target_version` write. The host CLI starts the hidden `<prefix>.root.bootstrap` app through an SDB marker in `/home/owner/share/tmp/sdk_tools`. The new hook starts at the next TV restart.
+
+The UI and the hidden app select the method by the TV. A build before November 2026 uses the legacy `tizenforge-root-shell` routes (archive on Tizen 4-9, `vddebugmenu` on Tizen 10). The physmap firmware allowlist uses `tizenforge-root-physmap`. Other firmware uses the SDB sync race. If the selected method fails, the UI and hidden app try the SDB sync race as the last fallback. The legacy routes and physmap run as root and save the vendor backup first. Only the SDB sync race fallback cannot save the backup. On monitor-only firmware (`T-PTMLWWC-1740.x`), physmap roots only the current process and skips the boot hook, and the apps use the SDB sync race as the fallback.
 
 ## Vendor script and fallback restore hook
 
@@ -49,5 +51,7 @@ The owner-context `sdb-sync-race` path overwrites the hook before it has root, a
 
 1. The `TIZENFORGE_ROOT_BACKEND` environment variable forces `archive`, `vddebugmenu`, `physmap` or `sdb-sync-race`.
 2. The physmap firmware allowlist selects `physmap`.
-3. A build date in November 2026 selects `sdb-sync-race`.
-4. Other firmware uses the platform selection: Tizen 10 selects `vddebugmenu`, and other versions use the archive route.
+3. A build date before November 2026 uses the legacy platform selection: Tizen 10 selects `vddebugmenu`, and other versions use the archive route.
+4. Other firmware uses `sdb-sync-race` as the fallback. This includes builds from November 2026 or later and firmware with no readable build date.
+
+The UI and the hidden `<prefix>.root.bootstrap` app use this selection. If the selected method fails, they fall back to `sdb-sync-race`. Monitor-only firmware (`T-PTMLWWC-1740.x`) uses this fallback after physmap skips the boot hook.

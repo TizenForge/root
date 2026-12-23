@@ -11,16 +11,24 @@ use crate::variant::{
     Variant, is_lowmem,
 };
 use crate::{
-    PhysmapError, firmware_is_nkl, firmware_is_ptml_1740, firmware_supported, read_prd_info_value,
+    PhysmapError, firmware_is_monitor_only, firmware_is_nkl, firmware_supported,
+    read_prd_info_value,
 };
 use std::fs;
 
-/// Escalates the current process to uid 0 and returns the diagnostic report.
+/// Escalates the current process to uid 0 and installs the boot hook of the default TizenForge Root paths.
+pub fn root_current_process() -> Result<String, PhysmapError> {
+    root_current_process_for(&tizenforge_root_bootstrap::Paths::default_tv())
+}
+
+/// Escalates the current process to uid 0 and installs the boot hook with `paths`.
 ///
 /// The function maps physical pages through a device node, finds the kernel task list, and writes the root
 /// credentials into the credential object of the current process. It writes kernel memory only after all checks
 /// pass, and it reads the written values back.
-pub fn root_current_process() -> Result<String, PhysmapError> {
+pub fn root_current_process_for(
+    paths: &tizenforge_root_bootstrap::Paths,
+) -> Result<String, PhysmapError> {
     let mut report: Vec<String> = Vec::new();
     let my_uid = unsafe { libc::getuid() };
     let my_gid = unsafe { libc::getgid() };
@@ -86,8 +94,8 @@ pub fn root_current_process() -> Result<String, PhysmapError> {
     let mut variant = found.variant;
     let base_phys = found.base_phys;
     let delta = KIMG_VIRT.wrapping_sub(base_phys);
-    let ptml_monitor = variant.name == "PTML-1740.0" && firmware_is_ptml_1740(&firmware);
-    if variant.name == "PTML-1740.0" && !ptml_monitor {
+    let monitor_only = variant.name == "PTML-1740.0" && firmware_is_monitor_only(&firmware);
+    if variant.name == "PTML-1740.0" && !monitor_only {
         variant.name = "PTML-1722.0+1740consts";
     }
     let map_mode = discovered.map_choice.clone();
@@ -500,15 +508,21 @@ pub fn root_current_process() -> Result<String, PhysmapError> {
     }
     report.push("ROOT_SOURCE=ONESHOT".to_string());
     report.push("UEP=SKIP (one-shot root; not disarmed)".to_string());
-    let hook = tizenforge_root_bootstrap::install_hook_if_present(
-        &tizenforge_root_bootstrap::Paths::default_tv(),
-    );
-    report.push(match hook {
+    if monitor_only {
+        report.push("MONITOR_ROOT=YES (persistence install skipped)".to_string());
+        report.push("BOOT_HOOK=skipped (monitor-only firmware)".to_string());
+        return Ok(report.join("\n"));
+    }
+    let hook = tizenforge_root_bootstrap::install_hook_if_present(paths);
+    report.push(match &hook {
         Ok(true) => "BOOT_HOOK=installed".to_string(),
         Ok(false) => "BOOT_HOOK=skipped (root package is not installed)".to_string(),
         Err(error) => format!("BOOT_HOOK=failed: {error}"),
     });
-    Ok(report.join("\n"))
+    match hook {
+        Ok(_) => Ok(report.join("\n")),
+        Err(error) => Err(finish_fail(report, "BOOT-HOOK-FAILED", &error)),
+    }
 }
 
 fn finish_fail(report: Vec<String>, kind: &str, message: &str) -> PhysmapError {

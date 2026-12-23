@@ -13,7 +13,7 @@ Archive layout, `passwd` view, `public.pem` bind mount, tarlauncher invocation a
 | Archive chain | C# payloads, same mount namespace and tarlauncher | C# payloads, same chain | Rust payloads in the .NET host, same mount namespace and tarlauncher |
 | Agent listener | Node `RootAgentServer` in TV service | Python `RootAgentServer` on host | Rust `RootConnection` in TV app process |
 | Agent protocol | `SAMSUNG-TV-ROOT/1` | `SAMSUNG-TV-ROOT/1` with READFILE/WRITEFILE | `SAMSUNG-TV-ROOT/1` with READFILE/WRITEFILE |
-| Extra route | Tizen 10 `vddebugmenu` | model-specific routes for QN90B and QN90F, and the archive route | archive route, Tizen 10 `vddebugmenu` with fallback on 6-9, `physmap` on allowlisted firmware, and `sdb-sync-race` on November 2026 firmware |
+| Extra route | Tizen 10 `vddebugmenu` | model-specific routes for QN90B and QN90F, and the archive route | archive route, Tizen 10 `vddebugmenu` with fallback on 6-9, `physmap` on allowlisted firmware, legacy routes on builds before November 2026, and `sdb-sync-race` as the fallback for other firmware |
 | Concurrency control | single upstream tunnel; no file lock on TV host | external `sdb` process | `SdbLock` in `tizenforge-sdb` shared across TV apps and host tools; streams multiplexed per connection |
 
 Additional differences:

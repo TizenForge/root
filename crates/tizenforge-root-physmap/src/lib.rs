@@ -3,8 +3,8 @@
 //! The crate ports the direct credential patch of Vetro `VetroPhysmapPersist` 2.12.32. It finds the kernel image
 //! through a device node that maps physical memory, walks the task list, and replaces the credentials of the
 //! current process with root. When the TizenForge Root package has its service files, it saves the vendor boot hook
-//! and writes the TizenForge boot hook. It does not run a daemon. It does not disarm UEP and it does not use
-//! `vetro-cve.elf` or `modprobe_path`.
+//! and writes the TizenForge boot hook. On monitor-only firmware it stops after the credential patch. It does not run
+//! a daemon. It does not disarm UEP and it does not use `vetro-cve.elf` or `modprobe_path`.
 
 mod discover;
 mod memory;
@@ -16,7 +16,7 @@ mod variant;
 use std::fmt;
 use std::fs;
 
-pub use root::root_current_process;
+pub use root::{root_current_process, root_current_process_for};
 
 /// The virtual base of the kernel image on these firmware versions.
 pub const KIMG_VIRT: u32 = variant::KIMG_VIRT;
@@ -65,6 +65,11 @@ pub fn firmware_supported(version: &str) -> bool {
     firmware_supported_upper(&version.to_ascii_uppercase())
 }
 
+/// Returns true when the firmware of this TV is in the physmap allowlist.
+pub fn firmware_allowlisted() -> bool {
+    firmware_version().is_some_and(|version| firmware_supported(&version))
+}
+
 fn firmware_supported_upper(upper: &str) -> bool {
     let Some(rest) = upper.strip_prefix("T-") else {
         return false;
@@ -108,9 +113,14 @@ fn alphanumeric_prefix(text: &str) -> usize {
         .count()
 }
 
-/// Returns true for the PTML 1740 firmware family, which skips persistence in Vetro.
-pub(crate) fn firmware_is_ptml_1740(version: &str) -> bool {
+/// Returns true for `T-PTMLWWC-1740.x`, which Vetro treats as monitor-only.
+pub fn firmware_is_monitor_only(version: &str) -> bool {
     version.to_ascii_uppercase().starts_with("T-PTMLWWC-1740.")
+}
+
+/// Returns true when the TV firmware is monitor-only.
+pub fn monitor_only_firmware() -> bool {
+    firmware_version().is_some_and(|version| firmware_is_monitor_only(&version))
 }
 
 /// Returns true for the NKL firmware family.
@@ -191,9 +201,10 @@ mod tests {
 
     #[test]
     fn firmware_family_helpers_are_case_insensitive() {
-        assert!(firmware_is_ptml_1740("T-PTMLWWC-1740.0"));
-        assert!(firmware_is_ptml_1740("t-ptmlwwc-1740.1"));
-        assert!(!firmware_is_ptml_1740("T-PTMLDEUC-1722.0"));
+        assert!(firmware_is_monitor_only("T-PTMLWWC-1740.0"));
+        assert!(firmware_is_monitor_only("t-ptmlwwc-1740.1"));
+        assert!(!firmware_is_monitor_only("T-PTMLDEUC-1722.0"));
+        assert!(!firmware_is_monitor_only("T-PTMWWC-1740.1"));
         assert!(firmware_is_nkl("T-NKLSAKUC-1722.1"));
         assert!(!firmware_is_nkl("T-KSU2EBUABC-1722.0"));
     }
