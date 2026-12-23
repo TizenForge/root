@@ -4,8 +4,10 @@ This page records measured behavior of the Samsung archive route in `tizenforge-
 
 The TizenForge Root package uses the persistent root service from the boot hook.
 The loader's `libtfroot.so` uses only that service. The `tizenforge-root-shell` crate
-keeps the archive route for the TizenForge Root tools. See [lifecycle.md](lifecycle.md)
-and [service-protocol.md](service-protocol.md).
+keeps the archive route for the TizenForge Root tools. After the archive agent connects
+as root, `RootShell` installs the boot hook and saves the vendor backup when the
+TizenForge Root package is present. See [lifecycle.md](lifecycle.md) and
+[service-protocol.md](service-protocol.md).
 
 The TV session uses two separate TCP connections. SDB stages files and starts the .NET host, and the agent later calls back on a loopback port with a per-session secret. The route depends on the installed capabilities of the Samsung binaries `/usr/bin/dotnet` and `/usr/sbin/sdbd-tarlauncher`. It is not a generic method.
 

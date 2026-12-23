@@ -8,7 +8,7 @@
 //! shared frame format, limits and message parsers are in `tizenforge-root-core::agent`.
 //!
 //! The caller gives the SDB connection for bootstrap. On a TV, the `connect_restoring` function of
-//! `tizenforge-root-loopback` opens the loopback override and connection that the bootstrap needs.
+//! `tizenforge-sdb-loopback` opens the loopback override and connection that the bootstrap needs.
 
 mod agent;
 mod crypto;

@@ -4,8 +4,10 @@ This page records the Tizen 10 `vddebugmenu` backend of `tizenforge-root-shell`.
 
 The TizenForge Root package uses the persistent root service from the boot hook.
 The loader's `libtfroot.so` uses only that service. The `tizenforge-root-shell`
-crate keeps this backend for the TizenForge Root tools. See [lifecycle.md](lifecycle.md)
-and [service-protocol.md](service-protocol.md).
+crate keeps this backend for the TizenForge Root tools. After the root agent connects,
+`RootShell` installs the boot hook and saves the vendor backup when the TizenForge
+Root package is present. See [lifecycle.md](lifecycle.md) and
+[service-protocol.md](service-protocol.md).
 
 ## Platform selection and fallback
 

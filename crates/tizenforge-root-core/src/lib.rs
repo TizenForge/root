@@ -3,7 +3,8 @@
 pub mod agent;
 pub mod bootstrap;
 pub mod host;
-pub mod onboard;
+pub mod marker;
 pub mod process;
 pub mod service;
 pub mod session;
+pub mod vendor;

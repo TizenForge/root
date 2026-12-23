@@ -64,11 +64,37 @@ impl RootShell {
                 return Err(error);
             }
         };
-        Ok(RootShell {
+        let mut shell = RootShell {
             connection,
             package,
             stopped: false,
-        })
+        };
+        // The legacy route keeps the persistent root service after this shell ends when its package is installed.
+        let _ = shell.install_boot_hook();
+        Ok(shell)
+    }
+
+    /// Saves the vendor boot hook and writes the TizenForge boot hook through this root session.
+    pub fn install_boot_hook(&mut self) -> Result<()> {
+        let paths = tizenforge_root_bootstrap::Paths::default_tv();
+        let script = tizenforge_root_bootstrap::install_script(&paths);
+        let output = self.run_with_timeout(&script, Duration::from_secs(30))?;
+        if output.timed_out {
+            return Err(agent_error("the boot hook install timed out"));
+        }
+        if output.exit_code != 0 {
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(agent_error(format!(
+                "the boot hook install failed with exit code {}{}",
+                output.exit_code,
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {detail}")
+                }
+            )));
+        }
+        Ok(())
     }
 
     /// Runs `command` as root with `timeout`. A timeout of 0 is refused; values under 100 ms are raised to 100 ms and

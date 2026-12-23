@@ -20,3 +20,4 @@ workspace = true
 
 [dependencies]
 libc = "0.2"
+tizenforge-root-bootstrap.workspace = true

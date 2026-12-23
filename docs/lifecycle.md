@@ -10,9 +10,16 @@ The TizenForge Root package has three app entries:
 
 ## Boot hook
 
-The install operation replaces `/opt/etc/parseinfo.sh`. It saves the vendor file as
-`tizenforge-parseinfo.sh.vendor` in the app data folder with mode `0644`. The hook
-contains the marker `TIZENFORGE-ROOT-HOOK`.
+The install operation replaces `/opt/etc/parseinfo.sh` with the hook that contains the marker
+`TIZENFORGE-ROOT-HOOK`. The owner app cannot read the vendor file because Smack denies it. A
+root install saves the vendor file as `tizenforge-parseinfo.sh.vendor`, and the owner-context
+sdb-sync-race install overwrites the hook without a backup. The legacy root routes in
+`tizenforge-root-shell` (archive, vddebugmenu and session) and `tizenforge-root-physmap`
+call the shared root hook install when the TizenForge Root package is present, so they also
+save the vendor backup. Removal restores the backup when it exists, or a fallback AWK hook
+that repeats the `/proc/target_version` write. See
+[sdb-sync-race.md](sdb-sync-race.md#vendor-script-and-fallback-restore-hook) for the observed
+vendor script and the UEP reasoning behind the fallback.
 
 The hook reads `Build` and `Model` from `/etc/prd_info.ini` and repeats the vendor
 write to `/proc/target_version`. It then gives an embedded, base64-encoded supervisor
@@ -32,12 +39,20 @@ sleeps 2 s and starts it again. Service output goes to `/opt/etc/tizenforge-root
 
 The visible app and the hidden `<prefix>.root.bootstrap` app both use the
 `sdb-sync-race` method ([sdb-sync-race.md](sdb-sync-race.md)). The UI runs the race
-directly. The host CLI pushes a request file with a random token to
+directly. The owner app cannot read the vendor hook, so the race verifies the written
+hook with SDB `sync:` STAT. A successful install writes `tizenforge-hook.installed` in
+the app data folder, and a successful restore removes it. The host CLI pushes a request file with a random token to
 `/home/owner/share/tmp/sdk_tools/tizenforge-root.bootstrap.request` over SDB, starts
 `<prefix>.root.bootstrap` with `appcmd`, and polls for
 `tizenforge-root.bootstrap.<token>.ok` or `.failed`. The hidden app reads and removes
 the request, runs the race and writes the result. Old result files are removed when a
-new request starts.
+new request starts. The request can also name the boot Home app. After the race, the
+hidden app writes the boot keys with the shared Home API of `tizenforge-packages`.
+That write needs no root. The Home key still changes in the second stage with root.
+
+The legacy root routes in `tizenforge-root-shell` install the same hook and save the
+vendor backup through the root agent or the session daemon. The physmap route writes
+the hook and backup in the current process after it becomes root.
 
 The installed app writes the boot hook. To make it active, restart the TV. The running
 TV does not run the new hook until the next restart. The UI shows `Restart the TV` until
@@ -54,10 +69,10 @@ every 2 s and reads the status file for the right panel. Host root access uses T
 (Root) on port 22.
 
 Removal sends a restore command through the root service. The command copies the
-vendor backup to a temporary file, sets mode `0777`, moves it over
-`/opt/etc/parseinfo.sh` and runs `sync`. The hook is then gone, but the service
+vendor backup, or decodes the fallback AWK hook, to a temporary file, sets mode `0777`,
+moves it over `/opt/etc/parseinfo.sh` and runs `sync`. The hook is then gone, but the service
 continues until the TV restarts. The UI shows `Removing root`, then `Restart the TV`
-with `Start with TV` set to `Off`. The host CLI `reset` command runs the same restore
+with `Start with TV` set to `Off`. The host CLI `teardown` command runs the same restore
 command over SSH (Root) before it removes the packages.
 
 ## Failure and recovery

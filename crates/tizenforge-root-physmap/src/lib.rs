@@ -2,8 +2,9 @@
 //!
 //! The crate ports the direct credential patch of Vetro `VetroPhysmapPersist` 2.12.32. It finds the kernel image
 //! through a device node that maps physical memory, walks the task list, and replaces the credentials of the
-//! current process with root. It does not install a boot hook or a daemon. It does not disarm UEP and it does not
-//! use `vetro-cve.elf` or `modprobe_path`.
+//! current process with root. When the TizenForge Root package has its service files, it saves the vendor boot hook
+//! and writes the TizenForge boot hook. It does not run a daemon. It does not disarm UEP and it does not use
+//! `vetro-cve.elf` or `modprobe_path`.
 
 mod discover;
 mod memory;

@@ -4,7 +4,9 @@ use crate::{AppWindow, controls};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tizenforge_root_bootstrap::{Paths, RaceReport, hook_current, restore_command, try_sdb_race};
+use tizenforge_root_bootstrap::{
+    Paths, RaceReport, clear_hook_marker, hook_installed, restore_command, try_sdb_race,
+};
 use tizenforge_root_client::Client;
 use tizenforge_root_core::service::{STATUS_VERSION, ServiceStatus, status_path};
 use tizenforge_system::UiSound;
@@ -196,7 +198,7 @@ impl Screen {
         let previous = self.phase;
         let active = Self::action();
         self.status = read_status();
-        let hook = hook_current(&self.paths);
+        let hook = hook_installed(&self.paths);
         match self.phase {
             Phase::Checking => {
                 self.phase = Phase::after_check(self.checking_origin.take(), active, hook);
@@ -277,6 +279,7 @@ impl Screen {
     fn remove_result(&mut self, result: Result<(), String>) {
         match result {
             Ok(()) => {
+                clear_hook_marker(&self.paths);
                 self.status = read_status();
                 self.focus = 0;
                 self.phase = Phase::PendingRemove;

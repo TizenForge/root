@@ -12,5 +12,5 @@ workspace = true
 [dependencies]
 libc.workspace = true
 tizenforge-root-core.workspace = true
-tizenforge-root-loopback.workspace = true
 tizenforge-sdb.workspace = true
+tizenforge-sdb-loopback.workspace = true

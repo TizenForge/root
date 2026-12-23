@@ -22,7 +22,26 @@ The hook is an AWK script with the marker `TIZENFORGE-ROOT-HOOK`. The AWK syntax
 
 `/usr/lib/systemd/system/AT-HUB.service` runs `/opt/etc/parseinfo.sh` as root at boot. The hook repeats the vendor write to `/proc/target_version` from the `Build` and `Model` lines of `/etc/prd_info.ini`. It then starts the supervisor from `tizenforge-root-bootstrap`, and the supervisor starts `libtizenforge_root_service.so` through the .NET host. See [lifecycle.md](lifecycle.md) and [service-protocol.md](service-protocol.md).
 
-The UI and the hidden `<prefix>.root.bootstrap` app save the vendor hook as `tizenforge-parseinfo.sh.vendor` in the app data folder before they write the hook. The host CLI starts the hidden app through an SDB marker in `/home/owner/share/tmp/sdk_tools`. The UI restores this backup through the root service, and `tizenforge reset` restores it over SSH (Root). The new hook starts at the next TV restart.
+The owner app cannot read `/opt/etc/parseinfo.sh`, because Smack denies the read. The UI and the hidden `<prefix>.root.bootstrap` app overwrite it without a backup and verify the new hook with SDB `sync:` STAT. Removal restores the backup when one exists, or a fallback AWK hook that repeats the `/proc/target_version` write. The host CLI starts the hidden app through an SDB marker in `/home/owner/share/tmp/sdk_tools`. The new hook starts at the next TV restart. The legacy root routes in `tizenforge-root-shell` and `tizenforge-root-physmap` install the hook as root, so they save the vendor backup first.
+
+## Vendor script and fallback restore hook
+
+The vendor `/opt/etc/parseinfo.sh` read on the tested S90C has this content:
+
+```sh
+#!/bin/bash
+Repoinfo=$(cat /etc/prd_info.ini |grep "Build=" | cut -d "=" -f2 | cut -d";" -f1)
+REPO=${Repoinfo%*;*}
+Modelinfo=$(cat /etc/prd_info.ini |grep "Model=" | cut -d "=" -f2 | cut -d";" -f1)
+MODEL=${Modelinfo%*;*}
+echo "__${REPO}__${MODEL}" > /proc/target_version
+
+##UEP530x0f8c117bc99ed927f0c57aadd1ad6f965b4f14049dd309f1b7ad4316257e4d90ef7c0a38ed7fe99421a414a3f2f0c2fb01576974a6a80f4bc58ddcc9ce4d984cb60fcc422b49ee45480d0050567468b34b4042e40712d29b339aca00a8a76c0fa26499d3e5b17e1f1463ac07a4dfa5f7c5131708a56154e95d4bc7d95f49e9df00dd2bab15b1c14070a408f48fc6536a51a0e96877e9bb7580b9cff5e869ab68ddb0232c5714ca33e8a9451028194b9d0bd0cffe93c54d7485b80f0894845a1f10c0ae9895bda3892388e1c232a497d87b05de8dfa5fc2fae07301fe8f584c5fadb2e8880538473c4405d18cd2c456e48edfa6fcb0e80cab39042bd829b8d272AAACAg==:UEP
+```
+
+The `##UEP...:UEP` line is a UEP signature. Editing the content invalidates the signature. The signature is tied to the file content, the signing key, the firmware, and the model version. It does not depend on the TV serial number. A copy recorded from one TV can therefore fail on another firmware or model. The file also cannot be installed as an unsigned shell script in `/opt`, because UEP refuses it.
+
+The owner-context `sdb-sync-race` path overwrites the hook before it has root, and Smack denies it a read of the vendor file. It cannot save a backup. When removal finds no backup, it restores a fallback AWK hook instead. The fallback uses `#!/usr/bin/awk -f` to pass UEP, reads `Build` and `Model` from `/etc/prd_info.ini`, and writes `__<Build>__<Model>\n` to `/proc/target_version`. It writes only when both values are present. It does not start the root service and it has no TIZENFORGE marker. It also does not restore any extra vendor behavior that another firmware script may contain. Restore prefers the backup for that reason.
 
 ## Selection
 

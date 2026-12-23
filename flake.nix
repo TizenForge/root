@@ -104,6 +104,7 @@
                 "THIRD-PARTY-bootstrap.txt" = "${bootstrap.licenseFolder}/THIRD-PARTY.txt";
               };
               metadata."http://samsung.com/tv/metadata/use.network" = "false";
+              # The visible UI must be the first entry, as in SSH (Root), so the launcher shows its icon.
               extraApps = [
                 {
                   appId = "${prefix}.root.ui";
@@ -115,7 +116,7 @@
                 {
                   appId = "${prefix}.root.bootstrap";
                   name = "TizenForge Root";
-                  nodisplay = true;
+                  service = true;
                   library = "${bootstrap.native}/libtizenforge_root_bootstrap_app.so";
                   metadata."http://samsung.com/tv/metadata/use.network" = "false";
                 }

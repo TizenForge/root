@@ -461,6 +461,24 @@ mod tests {
     }
 
     #[test]
+    fn the_service_uses_only_the_tfr1_protocol() {
+        assert_eq!(service::OP_PING, *b"PING");
+        assert_eq!(service::OP_EXEC, *b"EXEC");
+        assert_eq!(service::SERVICE_VERSION, 1);
+        assert_eq!(service::DEFAULT_SOCKET, "/run/tizenforge-root.sock");
+        assert_eq!(
+            service::STATUS_PATH,
+            "/opt/usr/home/owner/share/tizenforge-root.status"
+        );
+        assert_eq!(service::ping_request(), b"PING");
+        assert!(
+            service::exec_request("id -u", 5)
+                .unwrap()
+                .starts_with(b"EXEC")
+        );
+    }
+
+    #[test]
     fn the_status_file_is_replaced() {
         let dir = std::env::temp_dir().join(format!(
             "tizenforge-root-service-{}-{}",

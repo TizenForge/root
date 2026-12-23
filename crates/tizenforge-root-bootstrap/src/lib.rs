@@ -10,6 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tizenforge_root_core::bootstrap::{Runtime, archive_host_deps, archive_host_runtime_config};
 use tizenforge_root_core::service;
+use tizenforge_root_core::vendor::base64_encode;
+use tizenforge_sdb::Sdb;
 
 /// A string in the hook that tells the hook of this tool apart from the vendor script and other hooks.
 pub const HOOK_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
@@ -17,8 +19,14 @@ pub const HOOK_MARKER: &str = "TIZENFORGE-ROOT-HOOK";
 pub const ROOT_DIR: &str = "/opt/etc/tizenforge-root";
 /// The default hook path.
 pub const HOOK_PATH: &str = "/opt/etc/parseinfo.sh";
+/// The default package ID of TizenForge Root.
+pub const PACKAGE_ID: &str = "io.github.tizenforge.root";
+/// The default data folder of TizenForge Root.
+pub const DATA_DIR: &str = "/home/owner/apps_rw/io.github.tizenforge.root/data";
 /// The backup file name in the app data folder.
 pub const BACKUP_NAME: &str = "tizenforge-parseinfo.sh.vendor";
+/// The install marker file name in the app data folder.
+pub const MARKER_NAME: &str = "tizenforge-hook.installed";
 
 /// The paths that the hook and the bootstrap use.
 #[derive(Debug, Clone)]
@@ -63,35 +71,26 @@ impl Paths {
             socket_path: root.join("run/tizenforge-root.sock"),
         }
     }
+
+    /// The paths of the installed TizenForge Root package.
+    pub fn default_tv() -> Paths {
+        Paths::tv(PACKAGE_ID, DATA_DIR)
+    }
+
+    /// Returns true when the installed package has the files that the boot hook needs.
+    pub fn service_files_present(&self) -> bool {
+        self.package_root
+            .join("bin/TizenForge.Loader.dll")
+            .is_file()
+            && self
+                .package_root
+                .join("res/app/libtizenforge_root_service.so")
+                .is_file()
+    }
 }
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
-}
-
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        out.push(TABLE[(b[0] >> 2) as usize] as char);
-        out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b[2] & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }
 
 /// The supervisor that the boot hook starts as root.
@@ -186,6 +185,27 @@ pub fn hook_current(paths: &Paths) -> bool {
     fs::read_to_string(&paths.hook_path).is_ok_and(|text| text == render_hook(paths))
 }
 
+/// Returns the path of the hook install marker.
+pub fn marker_path(paths: &Paths) -> PathBuf {
+    paths.data_dir.join(MARKER_NAME)
+}
+
+fn mark_hook_installed(paths: &Paths) {
+    if let Err(error) = write_private(&marker_path(paths), b"installed\n", 0o644) {
+        eprintln!("root: cannot write the hook marker: {error}");
+    }
+}
+
+/// Removes the install marker after a successful restore.
+pub fn clear_hook_marker(paths: &Paths) {
+    let _ = fs::remove_file(marker_path(paths));
+}
+
+/// Returns true when the hook is current or an install is recorded in the app data folder.
+pub fn hook_installed(paths: &Paths) -> bool {
+    hook_current(paths) || marker_path(paths).is_file()
+}
+
 fn write_private(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -227,9 +247,47 @@ pub fn install_hook_root(paths: &Paths) -> Result<(), String> {
         .map_err(|e| format!("cannot write the hook: {e}"))
 }
 
-/// Restores the vendor hook from the backup.
+/// Writes the hook as root when the installed package has the service files. Returns `false` otherwise.
+pub fn install_hook_if_present(paths: &Paths) -> Result<bool, String> {
+    if !paths.service_files_present() {
+        return Ok(false);
+    }
+    install_hook_root(paths)?;
+    mark_hook_installed(paths);
+    Ok(true)
+}
+
+/// The shell command that saves the vendor hook and writes the TizenForge hook as root.
+///
+/// It exits with 3 when the TizenForge Root package does not have the service files.
+pub fn install_script(paths: &Paths) -> String {
+    let package = shell_quote(&paths.package_root.to_string_lossy());
+    let hook = shell_quote(&paths.hook_path.to_string_lossy());
+    let backup = shell_quote(&paths.backup_path.to_string_lossy());
+    let pending = shell_quote(&format!("{}.tf.tmp", paths.hook_path.display()));
+    let backup_pending = shell_quote(&format!("{}.tf.tmp", paths.backup_path.display()));
+    let data_dir = shell_quote(&paths.data_dir.to_string_lossy());
+    let marker = shell_quote(&format!("{}.tmp", marker_path(paths).display()));
+    let marker_final = shell_quote(&marker_path(paths).to_string_lossy());
+    let marker_name = shell_quote(HOOK_MARKER);
+    let encoded = base64_encode(render_hook(paths).as_bytes());
+    format!(
+        "if [ ! -f {package}/bin/TizenForge.Loader.dll ] || [ ! -f {package}/res/app/libtizenforge_root_service.so ]; then exit 3; fi\n\
+         /bin/mkdir -p {data_dir} || exit 1\n\
+         if [ ! -f {backup} ] && [ -f {hook} ] && ! grep -q {marker_name} {hook} 2>/dev/null; then\n\
+           /bin/cp -f {hook} {backup_pending} && /bin/chmod 0644 {backup_pending} && /bin/mv -f {backup_pending} {backup} || exit 1\n\
+         fi\n\
+         printf '%s' '{encoded}' | /usr/bin/base64 -d > {pending} || exit 1\n\
+         /bin/chmod 0777 {pending} && /bin/mv -f {pending} {hook} || exit 1\n\
+         printf 'installed\\n' > {marker} && /bin/mv -f {marker} {marker_final} || exit 1\n\
+         /bin/sync\n"
+    )
+}
+
+/// Restores the vendor hook from the backup, or from the fallback AWK hook when no backup exists.
 pub fn restore_hook_root(paths: &Paths) -> Result<(), String> {
-    let data = fs::read(&paths.backup_path).map_err(|e| format!("cannot read the backup: {e}"))?;
+    let data = fs::read(&paths.backup_path)
+        .unwrap_or_else(|_| tizenforge_root_core::vendor::HOOK.as_bytes().to_vec());
     write_private(&paths.hook_path, &data, 0o777)
         .map_err(|e| format!("cannot restore the hook: {e}"))
 }
@@ -239,8 +297,9 @@ pub fn restore_command(paths: &Paths) -> String {
     let backup = shell_quote(&paths.backup_path.to_string_lossy());
     let hook = shell_quote(&paths.hook_path.to_string_lossy());
     let pending = shell_quote(&format!("{}.tf.tmp", paths.hook_path.display()));
+    let encoded = tizenforge_root_core::vendor::encoded_hook();
     format!(
-        "/bin/cp -f {backup} {pending} && /bin/chmod 0777 {pending} && /bin/mv -f {pending} {hook} && /bin/sync"
+        "if [ -f {backup} ]; then /bin/cp -f {backup} {pending}; else printf '%s' '{encoded}' | /usr/bin/base64 -d > {pending}; fi && /bin/chmod 0777 {pending} && /bin/mv -f {pending} {hook} && /bin/sync"
     )
 }
 
@@ -253,13 +312,21 @@ pub struct RaceReport {
     pub cycles: u64,
 }
 
-/// Tries the SDB sync race to write the hook as owner.
-pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
-    let hook = render_hook(paths);
-    if hook_current(paths) {
-        return Ok(RaceReport::default());
+fn is_permission_error(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::PermissionDenied)
+        || matches!(error.raw_os_error(), Some(code) if code == libc::EPERM)
+}
+
+fn save_backup(paths: &Paths, vendor: &[u8]) -> Result<(), String> {
+    let marker = String::from_utf8_lossy(vendor).contains(HOOK_MARKER);
+    if paths.backup_path.is_file() || marker {
+        return Ok(());
     }
-    backup_original(paths)?;
+    write_private(&paths.backup_path, vendor, 0o644)
+        .map_err(|e| format!("cannot save the original hook: {e}"))
+}
+
+fn race_hook(hook: &str, sdb: &Sdb, check: &mut dyn FnMut() -> bool) -> Result<RaceReport, String> {
     let base = "/home/owner/share/tmp/sdk_tools";
     let race = PathBuf::from(format!("{base}/race"));
     let real = PathBuf::from(format!("{base}/race_real"));
@@ -287,25 +354,19 @@ pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
             }
         })
     };
-    let result = (|| -> Result<RaceReport, String> {
-        let loopback =
-            tizenforge_root_loopback::connect_restoring(&|message| eprintln!("root: {message}"))?;
+    let result = {
         let remote = format!("{base}/race/parseinfo.sh");
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut attempts = 0u64;
         let mut success = false;
         while Instant::now() < deadline {
             attempts += 1;
-            let _ = loopback.sdb().sync_push(hook.as_bytes(), &remote, 0o777);
-            if hook_current(paths) {
+            let _ = sdb.sync_push(hook.as_bytes(), &remote, 0o777);
+            if check() {
                 success = true;
                 break;
             }
             thread::sleep(Duration::from_millis(5));
-        }
-        let close = loopback.close();
-        if let Err(error) = close {
-            eprintln!("root: cannot restore the vconf key: {error}");
         }
         if success {
             Ok(RaceReport {
@@ -317,11 +378,63 @@ pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
                 "the SDB sync race did not write the hook after {attempts} pushes"
             ))
         }
-    })();
+    };
     stop.store(true, Ordering::Relaxed);
     let _ = toggler.join();
     cleanup_race(&race, &real);
     result
+}
+
+/// Tries the SDB sync race to write the hook as owner.
+pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
+    let hook = render_hook(paths);
+    match fs::read_to_string(&paths.hook_path) {
+        Ok(text) => {
+            if text == hook {
+                mark_hook_installed(paths);
+                return Ok(RaceReport::default());
+            }
+            save_backup(paths, text.as_bytes())?;
+            let loopback = tizenforge_sdb_loopback::connect_restoring(&|message| {
+                eprintln!("root: {message}")
+            })?;
+            let mut verify = || hook_current(paths);
+            let result = race_hook(&hook, loopback.sdb(), &mut verify);
+            if let Err(error) = loopback.close() {
+                eprintln!("root: cannot restore the vconf key: {error}");
+            }
+            if result.is_ok() {
+                mark_hook_installed(paths);
+            }
+            result
+        }
+        Err(error) if !is_permission_error(&error) => Err(format!(
+            "cannot read {}: {error}",
+            paths.hook_path.display()
+        )),
+        Err(_) => {
+            let loopback = tizenforge_sdb_loopback::connect_restoring(&|message| {
+                eprintln!("root: {message}")
+            })?;
+            let result = {
+                let hook_path = paths.hook_path.to_string_lossy().into_owned();
+                let mut verify = || {
+                    matches!(
+                        loopback.sdb().sync_stat(&hook_path),
+                        Ok(Some(stat)) if stat.size as usize == hook.len()
+                    )
+                };
+                race_hook(&hook, loopback.sdb(), &mut verify)
+            };
+            if let Err(error) = loopback.close() {
+                eprintln!("root: cannot restore the vconf key: {error}");
+            }
+            if result.is_ok() {
+                mark_hook_installed(paths);
+            }
+            result
+        }
+    }
 }
 
 fn cleanup_race(race: &Path, real: &Path) {
@@ -346,7 +459,7 @@ fn remove_if_present(path: &Path) {
 
 /// Removes old result files that do not belong to `token`.
 pub fn clean_bootstrap_results(token: &str) {
-    let directory = Path::new(tizenforge_root_core::onboard::STAGING_DIR);
+    let directory = Path::new(tizenforge_root_core::marker::STAGING_DIR);
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
@@ -355,7 +468,7 @@ pub fn clean_bootstrap_results(token: &str) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(rest) = name.strip_prefix(tizenforge_root_core::onboard::RESULT_PREFIX) else {
+        let Some(rest) = name.strip_prefix(tizenforge_root_core::marker::RESULT_PREFIX) else {
             continue;
         };
         if !rest.starts_with(token) {
@@ -364,32 +477,37 @@ pub fn clean_bootstrap_results(token: &str) {
     }
 }
 
-/// Reads and consumes the marker of the host CLI. Returns the token when the marker was valid.
-pub fn take_bootstrap_request() -> Option<String> {
-    let path = PathBuf::from(tizenforge_root_core::onboard::request_path());
+/// Reads and consumes the marker of the host CLI. Returns `None` when no valid request is present.
+pub fn take_bootstrap_request() -> Option<tizenforge_root_core::marker::Request> {
+    let path = PathBuf::from(tizenforge_root_core::marker::request_path());
     let text = fs::read_to_string(&path).ok()?;
     remove_if_present(&path);
-    let token = text.trim().to_string();
-    tizenforge_root_core::onboard::valid_token(&token).then_some(token)
+    tizenforge_root_core::marker::parse_request(&text)
 }
 
 /// Writes the result of the marker handshake for `token`.
 pub fn write_bootstrap_result(token: &str, ok: bool) {
-    let path = PathBuf::from(tizenforge_root_core::onboard::result_path(token, ok));
+    let path = PathBuf::from(tizenforge_root_core::marker::result_path(token, ok));
     let data: &[u8] = if ok { b"ok\n" } else { b"failed\n" };
     if let Err(error) = write_private(&path, data, 0o644) {
         eprintln!("root bootstrap: cannot write the result: {error}");
     }
 }
 
-/// Reads the marker, runs the SDB sync race and writes the result. Returns the race result.
-pub fn run_bootstrap(paths: &Paths) -> Result<RaceReport, String> {
-    let Some(token) = take_bootstrap_request() else {
+/// Reads the marker, runs the SDB sync race, calls `after`, and writes the result.
+pub fn run_bootstrap(
+    paths: &Paths,
+    after: impl FnOnce(&tizenforge_root_core::marker::Request) -> Result<(), String>,
+) -> Result<RaceReport, String> {
+    let Some(request) = take_bootstrap_request() else {
         return Err("no bootstrap request is present".into());
     };
-    clean_bootstrap_results(&token);
-    let result = try_sdb_race(paths);
-    write_bootstrap_result(&token, result.is_ok());
+    clean_bootstrap_results(&request.token);
+    let result = try_sdb_race(paths).and_then(|report| {
+        after(&request)?;
+        Ok(report)
+    });
+    write_bootstrap_result(&request.token, result.is_ok());
     result
 }
 
@@ -460,6 +578,76 @@ mod tests {
             "#!/bin/bash\necho vendor\n"
         );
         assert!(!hook_present(&paths));
+        drop(temp);
+    }
+
+    #[test]
+    fn the_root_install_script_saves_the_vendor_hook_and_marks_installed() {
+        if !Path::new("/usr/bin/base64").is_file() || !Path::new("/bin/sh").is_file() {
+            return;
+        }
+        let (temp, paths) = test_paths();
+        fs::write(
+            paths.package_root.join("bin/TizenForge.Loader.dll"),
+            b"loader",
+        )
+        .unwrap();
+        fs::write(
+            paths
+                .package_root
+                .join("res/app/libtizenforge_root_service.so"),
+            b"service",
+        )
+        .unwrap();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(install_script(&paths))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(hook_present(&paths) && hook_current(&paths));
+        assert_eq!(
+            fs::read_to_string(&paths.backup_path).unwrap(),
+            "#!/bin/bash\necho vendor\n"
+        );
+        assert!(hook_installed(&paths));
+        drop(temp);
+    }
+
+    #[test]
+    fn the_root_install_skips_when_the_package_is_missing() {
+        let (temp, paths) = test_paths();
+        assert!(!install_hook_if_present(&paths).unwrap());
+        assert_eq!(
+            fs::read_to_string(&paths.hook_path).unwrap(),
+            "#!/bin/bash\necho vendor\n"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_install_marker_records_a_hook_without_reading_it() {
+        let (temp, paths) = test_paths();
+        assert!(!hook_installed(&paths));
+        mark_hook_installed(&paths);
+        assert!(hook_installed(&paths));
+        clear_hook_marker(&paths);
+        assert!(!hook_installed(&paths));
+        drop(temp);
+    }
+
+    #[test]
+    fn the_backup_keeps_the_first_vendor_script() {
+        let (temp, paths) = test_paths();
+        save_backup(&paths, b"#!/bin/bash\necho vendor\n").unwrap();
+        save_backup(&paths, b"#!/bin/bash\necho other\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.backup_path).unwrap(),
+            "#!/bin/bash\necho vendor\n"
+        );
+        fs::remove_file(&paths.backup_path).unwrap();
+        save_backup(&paths, format!("# {HOOK_MARKER}\n").as_bytes()).unwrap();
+        assert!(!paths.backup_path.exists());
         drop(temp);
     }
 }

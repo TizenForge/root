@@ -12,15 +12,15 @@ publish = false
 
 [workspace.dependencies]
 tizenforge-app = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-packages = { git = "https://github.com/TizenForge/platform.git" }
 tizenforge-slint = { git = "https://github.com/TizenForge/platform.git" }
 tizenforge-system = { git = "https://github.com/TizenForge/platform.git" }
 tizenforge-root-core = { path = "crates/tizenforge-root-core" }
-tizenforge-root-loopback = { path = "crates/tizenforge-root-loopback" }
 tizenforge-root-physmap = { path = "crates/tizenforge-root-physmap" }
 tizenforge-sdb = { git = "https://github.com/TizenForge/sdb.git" }
+tizenforge-sdb-loopback = { git = "https://github.com/TizenForge/sdb.git" }
 tizenforge-root-bootstrap = { path = "crates/tizenforge-root-bootstrap" }
 tizenforge-root-client = { path = "crates/tizenforge-root-client" }
-libloading = { version = "0.8", default-features = false }
 log = "0.4"
 libc = "0.2"
 

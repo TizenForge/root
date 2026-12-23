@@ -14,5 +14,6 @@ workspace = true
 
 [dependencies]
 tizenforge-app.workspace = true
+tizenforge-packages.workspace = true
 tizenforge-root-bootstrap.workspace = true
 log.workspace = true

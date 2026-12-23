@@ -102,7 +102,5 @@ A clock change therefore corrects `started` at the next heartbeat.
 A heartbeat is fresh when it is no more than 15 s old and no more than 2 s in the
 future. The parser does not use the clock of a PC or another host.
 
-The PC command `tizenforge check` reads this file over SDB as the SDK user. The root UI
-reads it for the last update and uptime values. The file shows that the writer ran.
-It does not show that the service is answering now. Use the socket with `PING` for the
-live state.
+The root UI reads it for the last update and uptime values. The file shows that the writer ran.
+It does not show that the service is answering now. Use the socket with `PING` for the live state.

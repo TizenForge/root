@@ -58,11 +58,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797997388,
-        "narHash": "sha256-ZbyEOtxG2LAIv7mtPz1T326IIWWUtRKa2PTIljxxCIY=",
+        "lastModified": 1798045753,
+        "narHash": "sha256-zrd+EYjx9jTUaj+J0O6eV+EvmVzVI/52XuycMXq0RTU=",
         "ref": "refs/heads/main",
-        "rev": "2099e3a22173ec35f67b160ea30aa10ea6c71848",
-        "revCount": 9,
+        "rev": "585ea6370f252474d04048245463e8f70131b257",
+        "revCount": 10,
         "type": "git",
         "url": "https://github.com/TizenForge/platform.git"
       },

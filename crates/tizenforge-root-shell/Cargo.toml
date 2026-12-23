@@ -25,8 +25,9 @@ workspace = true
 [dependencies]
 libc = "0.2"
 rand_core = { version = "0.6", features = ["getrandom"] }
+tizenforge-root-bootstrap.workspace = true
 tizenforge-root-client.workspace = true
 tizenforge-root-core.workspace = true
-tizenforge-root-loopback.workspace = true
 tizenforge-root-physmap.workspace = true
 tizenforge-sdb.workspace = true
+tizenforge-sdb-loopback.workspace = true

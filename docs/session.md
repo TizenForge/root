@@ -8,7 +8,7 @@ authorization rules.
 
 ## Persistent session for root switches
 
-The `tizenforge-root-shell` session module stages `libtizenforge_root_session.so` with the archive or debug menu path and connects directly to the daemon loopback port. The staging launch script creates `run.once`, starts the daemon with `nohup`, and redirects its output to `session.log`. The `run.once` directory makes the script start one daemon per staging directory.
+The `tizenforge-root-shell` session module stages `libtizenforge_root_session.so` with the archive or debug menu path and connects directly to the daemon loopback port. The staging launch script creates `run.once`, starts the daemon with `nohup`, and redirects its output to `session.log`. The `run.once` directory makes the script start one daemon per staging directory. After the first root `PING`, the session route installs the boot hook and saves the vendor backup through the daemon when the TizenForge Root package is present.
 
 The loader's `libtfroot.so` does not use this session. It sends the switch only to the persistent root service and exits with an error when the service is not active. The session path is available to tools that use `tizenforge-root-shell`.
 

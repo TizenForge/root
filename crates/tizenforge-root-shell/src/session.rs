@@ -16,7 +16,7 @@ use tizenforge_root_core::session::{
     MIN_TIMEOUT_SECONDS, OP_PING, OP_STOP, PING_REPLY_BYTES, STOP_REPLY, exec_header,
     parse_exec_reply_header, parse_ping_reply, simple_request,
 };
-use tizenforge_root_loopback::connect_restoring;
+use tizenforge_sdb_loopback::connect_restoring;
 
 const FILE_NAME: &str = "tizenforge-session";
 const LOCK_NAME: &str = "tizenforge-session.lock";
@@ -378,7 +378,20 @@ fn start(data_dir: &Path, log: &dyn Fn(&str)) -> Result<Session, String> {
     let mut last_error = String::new();
     while Instant::now() < deadline {
         match ping(&session, Duration::from_secs(1)) {
-            Ok(()) => return Ok(session),
+            Ok(()) => {
+                let script = tizenforge_root_bootstrap::install_script(
+                    &tizenforge_root_bootstrap::Paths::default_tv(),
+                );
+                match execute(&session, &script, 30) {
+                    Ok(output) if output.code == 0 => {}
+                    Ok(output) => log(&format!(
+                        "warning: cannot install the boot hook: exit code {}",
+                        output.code
+                    )),
+                    Err(error) => log(&format!("warning: cannot install the boot hook: {error}")),
+                }
+                return Ok(session);
+            }
             Err(error) => {
                 last_error = error;
                 std::thread::sleep(Duration::from_millis(50));

@@ -19,6 +19,12 @@ pub fn ping(timeout: Duration) -> Result<PingReply> {
 pub fn execute(command: &str, timeout: Duration) -> Result<CommandOutput> {
     Client::new()
         .execute(command, timeout)
+        .map(|output| CommandOutput {
+            exit_code: output.exit_code,
+            timed_out: output.timed_out,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
         .map_err(client_error)
 }
 

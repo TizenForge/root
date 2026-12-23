@@ -4,7 +4,7 @@ The crate `tizenforge-root-shell` holds the TV-side root shell routes and the on
 
 The loader's `tizenforge-root` crate does not use this crate. It only talks to the persistent root service and assumes that the service is active. This crate keeps the methods that establish root for the TizenForge Root tools and the CLI.
 
-The crate does not depend on the `tizenforge` platform crate. It uses the shared crates `tizenforge-root-client`, `tizenforge-root-core`, `tizenforge-root-loopback`, `tizenforge-root-physmap` and `tizenforge-sdb`. The service client in `shell::service` uses `tizenforge-root-client`. `TIZENFORGE_ROOT_PAYLOAD_DIR` must name the folder with `TizenForge.Loader.dll`, `libtfloader.so`, `libtizenforge_root_archive.so`, `libtizenforge_root_agent.so` and `libtizenforge_root_session.so` at build time.
+The crate does not depend on the `tizenforge` platform crate. It uses the shared crates `tizenforge-root-bootstrap`, `tizenforge-root-client`, `tizenforge-root-core`, `tizenforge-root-physmap`, `tizenforge-sdb` and `tizenforge-sdb-loopback`. The service client in `shell::service` uses `tizenforge-root-client`. The root routes install the boot hook and save the vendor hook backup when the TizenForge Root package has its service files. `TIZENFORGE_ROOT_PAYLOAD_DIR` must name the folder with `TizenForge.Loader.dll`, `libtfloader.so`, `libtizenforge_root_archive.so`, `libtizenforge_root_agent.so` and `libtizenforge_root_session.so` at build time.
 
 ## License
 

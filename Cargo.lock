@@ -4213,10 +4213,21 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "tizenforge-app"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 dependencies = [
  "libc",
  "log",
+ "tizenforge-sys",
+]
+
+[[package]]
+name = "tizenforge-packages"
+version = "0.2.0"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
+dependencies = [
+ "libc",
+ "log",
+ "tizenforge-app",
  "tizenforge-sys",
 ]
 
@@ -4242,7 +4253,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
- "tizenforge-root-loopback",
+ "tizenforge-sdb-loopback",
  "tizenforge-sdb",
 ]
 
@@ -4252,6 +4263,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "tizenforge-app",
+ "tizenforge-packages",
  "tizenforge-root-bootstrap",
 ]
 
@@ -4276,19 +4288,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "tizenforge-root-loopback"
-version = "0.1.0"
-dependencies = [
- "libc",
- "libloading",
- "tizenforge-sdb",
-]
-
-[[package]]
 name = "tizenforge-root-physmap"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "tizenforge-root-bootstrap",
 ]
 
 [[package]]
@@ -4313,9 +4317,10 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rand_core",
+ "tizenforge-root-bootstrap",
  "tizenforge-root-client",
  "tizenforge-root-core",
- "tizenforge-root-loopback",
+ "tizenforge-sdb-loopback",
  "tizenforge-root-physmap",
  "tizenforge-sdb",
 ]
@@ -4340,7 +4345,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-sdb"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/sdb.git#e8c2d5c74f4f58b8c6d896240151fde60e6bf9bf"
+source = "git+https://github.com/TizenForge/sdb.git#d2fc84ce912bee35f62b30f9c88fa8d7c6a22737"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -4348,9 +4353,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-sdb-loopback"
+version = "0.2.0"
+source = "git+https://github.com/TizenForge/sdb.git#d2fc84ce912bee35f62b30f9c88fa8d7c6a22737"
+dependencies = [
+ "libc",
+ "libloading",
+ "tizenforge-sdb",
+]
+
+[[package]]
 name = "tizenforge-slint"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 dependencies = [
  "fontique",
  "i-slint-core",
@@ -4364,7 +4379,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-sys"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 dependencies = [
  "libc",
  "libloading",
@@ -4373,7 +4388,7 @@ dependencies = [
 [[package]]
 name = "tizenforge-system"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 dependencies = [
  "libc",
  "log",
@@ -4385,12 +4400,12 @@ dependencies = [
 [[package]]
 name = "tizenforge-ui"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 
 [[package]]
 name = "tizenforge-window"
 version = "0.2.0"
-source = "git+https://github.com/TizenForge/platform.git#2099e3a22173ec35f67b160ea30aa10ea6c71848"
+source = "git+https://github.com/TizenForge/platform.git#585ea6370f252474d04048245463e8f70131b257"
 dependencies = [
  "glow",
  "khronos-egl",

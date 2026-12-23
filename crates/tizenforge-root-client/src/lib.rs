@@ -5,7 +5,6 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tizenforge_root_core::agent::CommandOutput;
 use tizenforge_root_core::service::{
     self, MAX_ERROR_LEN, PingReply, REPLY_PONG, TAG_ERROR, exec_request, parse_ping_reply,
     ping_request, read_exec_reply,
@@ -25,6 +24,31 @@ impl std::error::Error for Error {}
 
 /// A result with the client error type.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// The result of one root command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    /// The exit code. It is 124 on a timeout and 128 plus the signal number on a signal exit.
+    pub exit_code: i32,
+    /// True when the command timed out and the service stopped its process group.
+    pub timed_out: bool,
+    /// The bytes of standard output.
+    pub stdout: Vec<u8>,
+    /// The bytes of standard error.
+    pub stderr: Vec<u8>,
+}
+
+impl CommandOutput {
+    /// Gives the standard output as text and replaces invalid UTF-8.
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// Gives the standard error as text and replaces invalid UTF-8.
+    pub fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
 
 fn error(message: impl Into<String>) -> Error {
     Error(message.into())

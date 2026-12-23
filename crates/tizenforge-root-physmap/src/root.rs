@@ -500,6 +500,14 @@ pub fn root_current_process() -> Result<String, PhysmapError> {
     }
     report.push("ROOT_SOURCE=ONESHOT".to_string());
     report.push("UEP=SKIP (one-shot root; not disarmed)".to_string());
+    let hook = tizenforge_root_bootstrap::install_hook_if_present(
+        &tizenforge_root_bootstrap::Paths::default_tv(),
+    );
+    report.push(match hook {
+        Ok(true) => "BOOT_HOOK=installed".to_string(),
+        Ok(false) => "BOOT_HOOK=skipped (root package is not installed)".to_string(),
+        Err(error) => format!("BOOT_HOOK=failed: {error}"),
+    });
     Ok(report.join("\n"))
 }
 
