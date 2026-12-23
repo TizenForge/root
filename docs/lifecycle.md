@@ -22,10 +22,11 @@ script file in `/opt`.
 The supervisor copies `TizenForge.Loader.dll`, `libtfloader.so` and
 `libtizenforge_root_service.so` from the installed package to
 `/opt/etc/tizenforge-root`. It writes the .NET dependencies and runtime configuration
-for .NET 6 and .NET 3.1. It selects the runtime from `/usr/bin/dotnet --list-runtimes`
-and starts the .NET host with `libtizenforge_root_service.so` and the socket path. If
-the service exits, the supervisor sleeps 2 s and starts it again. Service output goes
-to `/opt/etc/tizenforge-root/service.log`.
+for .NET 6 and .NET 3.1. It selects the runtime from `corerun`, `/usr/bin/dotnet --list-runtimes`
+or the runtime folders. It starts the .NET host with `corerun` when it is present, with
+`/usr/bin/dotnet-inhouse` or `/usr/bin/dotnet` otherwise. It gives the host
+`libtizenforge_root_service.so` and the socket path. If the service exits, the supervisor
+sleeps 2 s and starts it again. Service output goes to `/opt/etc/tizenforge-root/service.log`.
 
 ## Installation
 

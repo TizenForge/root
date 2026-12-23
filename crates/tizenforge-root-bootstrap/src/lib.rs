@@ -129,13 +129,39 @@ TF_NET6_CONFIG
 cat > "$DIR/runtimeconfig-net31.json" <<'TF_NET31_CONFIG'
 {cfg31}
 TF_NET31_CONFIG
-if /usr/bin/dotnet --list-runtimes 2>/dev/null | grep -Eq 'Microsoft[.]NETCore[.]App ([6-9]|[1-9][0-9])[.]'; then R=net6; else R=net31; fi
+if [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ]; then R=net6
+elif /usr/bin/dotnet --list-runtimes 2>/dev/null | grep -Eq 'Microsoft[.]NETCore[.]App ([6-9]|[1-9][0-9])[.]'; then R=net6
+elif ls /usr/share/dotnet/shared/Microsoft.NETCore.App 2>/dev/null | grep -Eq '^([6-9]|[1-9][0-9])[.]'; then R=net6
+else R=net31; fi
 /bin/cp -f "$DIR/deps-$R.json" "$DIR/TizenForge.Loader.deps.json"
 /bin/cp -f "$DIR/runtimeconfig-$R.json" "$DIR/TizenForge.Loader.runtimeconfig.json"
 /bin/chmod 0644 "$DIR/TizenForge.Loader.deps.json" "$DIR/TizenForge.Loader.runtimeconfig.json" 2>/dev/null
+if [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ]; then
+  HOST=/usr/share/dotnet.tizen/netcoreapp/corerun
+  MODE=direct
+elif [ -x /usr/bin/dotnet ]; then
+  HOST=/usr/bin/dotnet
+  MODE=direct
+elif [ -x /usr/bin/dotnet-inhouse ]; then
+  HOST=/usr/bin/dotnet-inhouse
+  MODE=inhouse
+  CLR=
+  for base in /usr/share/dotnet/shared/Microsoft.NETCore.App /usr/share/dotnet.tizen/netcoreapp; do
+    for entry in "$base"/*; do
+      [ -f "$entry/libcoreclr.so" ] && CLR=$entry
+    done
+  done
+else
+  echo "no .NET host" >> "$DIR/service.log"
+  exit 1
+fi
 while true; do
   cd "$DIR" || exit 0
-  /usr/bin/dotnet TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$DIR" --data-dir "$DIR/data" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  if [ "$MODE" = inhouse ] && [ -n "$CLR" ]; then
+    "$HOST" --clr-path "$CLR" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$DIR" --data-dir "$DIR/data" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  else
+    "$HOST" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$DIR" --data-dir "$DIR/data" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  fi
   /bin/sleep 2
 done
 "#
@@ -428,6 +454,9 @@ mod tests {
         assert!(supervisor.contains("TizenForge.Loader.dll"));
         assert!(supervisor.contains("--library libtizenforge_root_service.so"));
         assert!(supervisor.contains("/bin/cp -f"));
+        assert!(supervisor.contains("/usr/share/dotnet.tizen/netcoreapp/corerun"));
+        assert!(supervisor.contains("/usr/bin/dotnet-inhouse"));
+        assert!(supervisor.contains("/usr/bin/dotnet"));
         drop(temp);
     }
 
