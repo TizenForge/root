@@ -4233,7 +4233,7 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
@@ -4241,7 +4241,7 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-archive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
@@ -4249,17 +4249,17 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-bootstrap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
- "tizenforge-sdb-loopback",
  "tizenforge-sdb",
+ "tizenforge-sdb-loopback",
 ]
 
 [[package]]
 name = "tizenforge-root-bootstrap-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "tizenforge-app",
@@ -4269,14 +4269,14 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tizenforge-root-core",
 ]
 
 [[package]]
 name = "tizenforge-root-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -4289,7 +4289,7 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-physmap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-bootstrap",
@@ -4297,7 +4297,7 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
@@ -4305,7 +4305,7 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-session"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
@@ -4313,21 +4313,21 @@ dependencies = [
 
 [[package]]
 name = "tizenforge-root-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "rand_core",
  "tizenforge-root-bootstrap",
  "tizenforge-root-client",
  "tizenforge-root-core",
- "tizenforge-sdb-loopback",
  "tizenforge-root-physmap",
  "tizenforge-sdb",
+ "tizenforge-sdb-loopback",
 ]
 
 [[package]]
 name = "tizenforge-root-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
