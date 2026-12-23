@@ -18,7 +18,7 @@ Archive layout, `passwd` view, `public.pem` bind mount, tarlauncher invocation a
 
 Additional differences:
 
-- The TizenForge Root package replaces `/opt/etc/parseinfo.sh` with a boot hook that starts the persistent root service. The loader's `libtfroot.so` uses only this service and exits with an error when the service is not active. The archive, Tizen 10 `vddebugmenu`, session, `physmap` and `sdb-sync-race` selection routes are in `tizenforge-root-shell`. The hook install and the service client are in `tizenforge-root-bootstrap` and `tizenforge-root-client`.
+- The TizenForge Root package replaces `/opt/etc/parseinfo.sh` with a boot hook that starts the persistent root service. The loader's `libtfroot.so` uses only this service and exits with an error when the service is not active. The archive, Tizen 10 `vddebugmenu`, session, `physmap` and `sdb-sync-race` selection routes are in `tizenforge-root-shell`. The hook install and the service client are in `tizenforge-root-bootstrap` and `tizenforge-root-client`. See [sdb-sync-race.md](sdb-sync-race.md).
 - `tizenforge-root-shell` launches the archive agent in the background so appinstall returns. `samsung-tv-root` waits for the agent in the foreground.
 - The Tizen 10 `vddebugmenu` backend in `tizenforge-root-shell` is ported from Vetro, with its own `/tmp/tf-<id>` symlink, an ephemeral agent port and one-shot retry after a failed paced fallback, except after a task-name refusal. Its method follows `geckods/samsung-tizen-root` (MIT), and Vetro credits MaomaoADHD for the implementation.
 - `tizenforge-sdb` is address-agnostic through `connect_to`. TV apps use the separate vconf loopback override in `tizenforge-root-loopback`.

@@ -29,7 +29,7 @@ to `/opt/etc/tizenforge-root/service.log`.
 
 ## Installation
 
-The UI starts installation with the SDB sync race. If that fails, it writes
+The UI starts installation with the `sdb-sync-race` method ([sdb-sync-race.md](sdb-sync-race.md)). If that fails, it writes
 `root-install.request` in the app data folder and starts the hidden
 `<prefix>.root.install` app through loader. The loader's `libtfroot.so` starts this app
 only when the persistent root service is active, and exits with an error when the
