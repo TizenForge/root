@@ -1,0 +1,27 @@
+[package]
+name = "tizenforge-root-session"
+description = "On-demand root session daemon for Samsung Tizen TVs over SDB loopback"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root", "session"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["armv7-unknown-linux-gnueabi"]
+
+[lib]
+name = "tizenforge_root_session"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+tizenforge-root-core.workspace = true

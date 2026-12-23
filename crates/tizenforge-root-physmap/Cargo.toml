@@ -1,0 +1,22 @@
+[package]
+name = "tizenforge-root-physmap"
+description = "Physical-memory credential patch for Samsung Tizen TVs on firmware 1722, 1740 and 0090"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["armv7-unknown-linux-gnueabi"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"

@@ -1,0 +1,26 @@
+[package]
+name = "tizenforge-root-archive"
+description = "Archive root launcher for native apps on Samsung Tizen TVs"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["armv7-unknown-linux-gnueabi"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+tizenforge-root-core.workspace = true

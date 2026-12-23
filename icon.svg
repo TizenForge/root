@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>TizenForge · root</title>
+  <rect rx="12" width="64" height="64" fill="#16181C"/>
+  <g fill="#FF591A">
+    <path fill-rule="evenodd" d="M21 29V20Q21 12 29 12H39Q47 12 47 20V23H41V20Q41 18 39 18H29Q27 18 27 20V29Z"/>
+    <rect x="14" y="29" width="36" height="25" rx="4"/>
+  </g>
+  <circle cx="32" cy="39" r="4" fill="#16181C"/>
+  <rect x="30" y="40" width="4" height="8" rx="2" fill="#16181C"/>
+</svg>

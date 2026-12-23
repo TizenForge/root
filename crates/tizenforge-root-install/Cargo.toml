@@ -1,0 +1,19 @@
+[package]
+name = "tizenforge-root-install"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true
+tizenforge-app.workspace = true
+tizenforge-root-bootstrap.workspace = true
+log.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "tizenforge-root-agent"
+description = "Root agent for native apps on Samsung Tizen TVs"
+categories = ["network-programming", "os"]
+keywords = ["tizen", "samsung", "tv", "root", "agent"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["armv7-unknown-linux-gnueabi"]
+
+[lib]
+name = "tizenforge_root_agent"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+tizenforge-root-core.workspace = true

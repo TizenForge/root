@@ -1,0 +1,188 @@
+import { Theme, Label, Mark, Button } from "@tizenforge";
+
+// Match the System and Firewall question bar inside the existing app window.
+export component ConfirmationBar inherits Rectangle {
+    in property <bool> removing;
+    in property <bool> confirm-yes;
+    private property <bool> open;
+    private property <float> progress: root.open ? 1 : 0;
+    animate progress { duration: Theme.slide; easing: ease-out; }
+    init => { root.open = true; }
+
+    opacity: root.progress;
+    Rectangle {
+        y: root.height - self.height;
+        height: 560px;
+        background: @linear-gradient(180deg, #00000000 0%, #000000c0 100%);
+    }
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - 72px - self.height + (1 - root.progress) * 40px;
+        width: 1400px;
+        height: 188px;
+        background: Theme.panel;
+        border-radius: 44px;
+        border-width: 1px;
+        border-color: Theme.line;
+        HorizontalLayout {
+            padding-left: 36px;
+            padding-right: 40px;
+            padding-top: 38px;
+            padding-bottom: 38px;
+            spacing: 28px;
+            Rectangle {
+                width: 112px;
+                border-radius: 27px;
+                background: Theme.back;
+                if root.removing: Mark {
+                    width: 76px;
+                    height: 76px;
+                    stroke-width: 5px;
+                    ink: Theme.accent;
+                    commands: "M7 10 V7 A5 5 0 0 1 17 7 V10 M6 10 H18 Q20 10 20 12 V20 Q20 22 18 22 H6 Q4 22 4 20 V12 Q4 10 6 10 Z M12 15 V17";
+                }
+                if !root.removing: Mark {
+                    width: 76px;
+                    height: 76px;
+                    stroke-width: 5px;
+                    ink: Theme.accent;
+                    commands: "M10.3 4 Q12 1 13.7 4 L22 18 Q23.5 21 20 21 H4 Q0.5 21 2 18 Z M12 9 V13 M12 17 V17.1";
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+                Label {
+                    text: root.removing ? "Remove root access?" : "Turn on root access?";
+                    font-size: 40px;
+                    font-weight: 600;
+                }
+                Label {
+                    text: root.removing
+                        ? "Some apps may stop working when the TV restarts."
+                        : "Apps with root access will have full control of this TV.";
+                    font-size: Theme.note;
+                    color: Theme.soft;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 16px;
+                    Button {
+                        text: "Cancel";
+                        focused: !root.confirm-yes;
+                    }
+                    Button {
+                        text: root.removing ? "Remove" : "Turn on";
+                        focused: root.confirm-yes;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component RefreshMark inherits Mark {
+    width: 36px;
+    height: 36px;
+    stroke-width: 2px;
+    commands: "M20 11 A8 8 0 1 0 18 17 M20 4 V11 H13";
+}
+
+export component TimerMark inherits Mark {
+    width: 36px;
+    height: 36px;
+    stroke-width: 2px;
+    commands: "M20 14 A8 8 0 1 1 4 14 A8 8 0 1 1 20 14 M10 2 H14 M12 6 V2 M18 8 L20 6 M12 14 L15 11";
+}
+
+export component PowerMark inherits Mark {
+    width: 36px;
+    height: 36px;
+    stroke-width: 2px;
+    commands: "M12 2 V12 M6.5 5.5 A9 9 0 1 0 17.5 5.5";
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    in property <bool> refresh-icon: false;
+    height: 80px;
+    width: max(190px, label.preferred-width + (root.refresh-icon ? 58px : 0px) + 92px);
+    border-radius: self.height / 2;
+    background: root.focused ? Theme.focus-fill : Theme.fill;
+    animate background { duration: Theme.focus; easing: ease-out; }
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        padding-left: 44px;
+        padding-right: 44px;
+        spacing: 14px;
+        alignment: center;
+        if root.refresh-icon: VerticalLayout {
+            alignment: center;
+            RefreshMark {
+                width: 30px;
+                height: 30px;
+                stroke-width: 2.4px;
+                ink: root.focused ? Theme.ink : Theme.text;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            label := Label {
+                text: root.text;
+                font-weight: 600;
+                color: root.focused ? Theme.ink : Theme.text;
+            }
+        }
+    }
+}
+
+export component ServiceRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    // 0 last update, 1 uptime, 2 start with TV
+    in property <int> icon;
+    height: 112px;
+    Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        x: 0px;
+        y: 1px;
+        width: 100%;
+        height: parent.height - 1px;
+        spacing: 18px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                background: transparent;
+                if root.icon == 0: RefreshMark { y: 3px; ink: Theme.dim; }
+                if root.icon == 1: TimerMark { y: 3px; ink: Theme.dim; }
+                if root.icon == 2: PowerMark { y: 3px; ink: Theme.dim; }
+            }
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: Theme.soft;
+        }
+        Label {
+            horizontal-stretch: 0;
+            text: root.value;
+            font-weight: 500;
+        }
+    }
+}

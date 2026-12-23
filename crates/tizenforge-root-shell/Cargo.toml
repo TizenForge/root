@@ -1,0 +1,32 @@
+[package]
+name = "tizenforge-root-shell"
+description = "TV-side root shell routes and on-demand root session for Samsung Tizen TVs"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["armv7-unknown-linux-gnueabi"]
+
+[lib]
+name = "tizenforge_root_shell"
+crate-type = ["rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+tizenforge-root-client.workspace = true
+tizenforge-root-core.workspace = true
+tizenforge-root-loopback.workspace = true
+tizenforge-root-physmap.workspace = true
+tizenforge-sdb.workspace = true

@@ -1,0 +1,83 @@
+{
+  "nodes": {
+    "loader": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1797963392,
+        "narHash": "sha256-0MrP3XQBQaRMdtR77SuVk4kVhzksTcjQHZzr4olGQrk=",
+        "ref": "refs/heads/main",
+        "rev": "6d96cd624a5cad5c8868c10dd4cea91e1b6cafce",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://github.com/TizenForge/loader.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://github.com/TizenForge/loader.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796208495,
+        "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1796208495,
+        "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "platform": {
+      "inputs": {
+        "loader": [
+          "loader"
+        ],
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1797972575,
+        "narHash": "sha256-mqLE+KdyCfYRA6xz/Zu17n0R65ysso7LnP3zShN9STY=",
+        "ref": "refs/heads/main",
+        "rev": "279e24bf5ecc98f86365d25f2fff675fc614c66b",
+        "revCount": 6,
+        "type": "git",
+        "url": "https://github.com/TizenForge/platform.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://github.com/TizenForge/platform.git"
+      }
+    },
+    "root": {
+      "inputs": {
+        "loader": "loader",
+        "platform": "platform"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

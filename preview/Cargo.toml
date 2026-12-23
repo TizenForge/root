@@ -1,0 +1,27 @@
+# Renders the screens on the desktop.
+[package]
+name = "root-preview"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+tizenforge-app = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-root-bootstrap = { path = "../crates/tizenforge-root-bootstrap" }
+tizenforge-root-client = { path = "../crates/tizenforge-root-client" }
+tizenforge-root-core = { path = "../crates/tizenforge-root-core" }
+tizenforge-system = { git = "https://github.com/TizenForge/platform.git" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "backend-winit-x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+tizenforge-ui = { git = "https://github.com/TizenForge/platform.git" }
+
+[profile.dev]
+debug = 0
+opt-level = 1

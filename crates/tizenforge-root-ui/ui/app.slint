@@ -1,0 +1,256 @@
+import { Theme, Label, Mark } from "@tizenforge";
+import { ActionButton, ConfirmationBar, ServiceRow } from "parts.slint";
+
+export component AppWindow inherits Window {
+    width: 1920px;
+    height: 1080px;
+    title: "Root";
+    background: Theme.back;
+    forward-focus: keys;
+
+    // 0 checking, 1 off, 2 confirm install, 3 installing, 4 pending reboot, 5 active,
+    // 6 failed, 7 confirm remove, 8 removing, 9 pending remove, 10 unavailable
+    in property <int> phase;
+    in property <string> error;
+    in property <string> method-sdb;
+    in property <string> method-loader;
+    in property <string> last-update;
+    in property <string> uptime;
+    in property <bool> confirm-yes;
+    in property <bool> failed-remove;
+    in property <bool> install-focused;
+    in property <bool> remove-focused;
+    in property <bool> check-focused;
+    in property <bool> retry-focused;
+    in property <bool> close-focused;
+
+    callback key(string, bool);
+
+    property <int> view: root.phase == 2 ? 1 : root.phase == 7 ? 5 : root.phase;
+    property <bool> confirming: root.phase != root.view;
+    property <bool> has-secondary: root.view == 1 || root.view == 5 || root.view == 6;
+    property <bool> installing: root.view == 3;
+    property <bool> busy: root.view == 0 || root.view == 3 || root.view == 8;
+    property <string> heading: root.view == 0 ? "Checking the TV…"
+        : root.view == 1 ? "Root access is off"
+        : root.view == 3 ? "Installing root"
+        : root.view == 4 || root.view == 9 ? "Restart the TV"
+        : root.view == 5 ? "Root access is on"
+        : root.view == 6 ? (root.failed-remove ? "Removal failed" : "Root access failed")
+        : root.view == 8 ? "Removing root"
+        : root.view == 10 ? "No response"
+        : "";
+    property <string> description: root.view == 0 ? "Waiting for the service to respond."
+        : root.view == 1 ? "Turning on root access requires a TV restart."
+        : root.view == 3 ? "Writing the boot hook. The TV must restart after the installation."
+        : root.view == 4 ? "Root starts after the TV restarts. Open this app again to check the status."
+        : root.view == 5 ? "Apps with root access have full control of this TV."
+        : root.view == 6 ? (root.error != "" ? root.error
+            : root.failed-remove ? "We couldn't confirm removal. Check the current state before trying again."
+            : "The root service did not start. Check the TV status and try again.")
+        : root.view == 8 ? "Restoring the vendor boot script. The service stops after the TV restarts."
+        : root.view == 9 ? "The service is still running. Restart the TV to finish removing access."
+        : root.view == 10 ? "The service stopped answering. Check again before making changes."
+        : "";
+    property <string> signal-text: root.view == 0 ? "Checking"
+        : root.view == 1 ? "Stopped"
+        : root.view == 3 ? "Installing"
+        : root.view == 4 ? "Stopped"
+        : root.view == 8 ? "Removing"
+        : root.view == 5 || root.view == 9 ? "Responding"
+        : root.view == 6 ? "Unknown"
+        : root.view == 10 ? "No response"
+        : "Unknown";
+    property <color> signal-color: root.view == 0 || root.view == 3 || root.view == 5 || root.view == 8 || root.view == 9 ? Theme.info
+        : root.view == 6 || root.view == 10 ? Theme.accent
+        : Theme.dim;
+    property <string> start-with-tv: root.view == 0 ? "Checking"
+        : root.view == 1 ? "Off"
+        : root.view == 3 ? "Installing"
+        : root.view == 4 || root.view == 5 || root.view == 10 ? "On"
+        : root.view == 6 ? "Unknown"
+        : root.view == 8 ? "Removing"
+        : root.view == 9 ? "Off"
+        : "Unknown";
+
+    Image {
+        x: Theme.margin;
+        y: 60px;
+        width: 48px;
+        height: 48px;
+        source: @image-url("lock.svg");
+    }
+    Label {
+        x: Theme.margin + 68px;
+        y: 56px;
+        height: 56px;
+        text: "Root";
+        font-size: Theme.title;
+        font-weight: 600;
+    }
+
+    VerticalLayout {
+        x: Theme.margin;
+        y: 0px;
+        width: 846px;
+        height: 1080px;
+        alignment: center;
+        spacing: 0px;
+        Label {
+            width: 100%;
+            text: root.heading;
+            font-size: 80px;
+            font-weight: 600;
+            line-height-factor: 1.13;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            width: 1px;
+            height: 28px;
+            background: transparent;
+        }
+        Label {
+            width: 710px;
+            text: root.description;
+            min-height: 0px;
+            max-height: 286px;
+            overflow: elide;
+            vertical-alignment: top;
+            font-size: Theme.lead;
+            line-height-factor: 1.35;
+            color: Theme.soft;
+            wrap: word-wrap;
+        }
+        // Keep the action row's space while the confirmation bar owns focus.
+        if !root.busy: HorizontalLayout {
+            width: 100%;
+            height: 148px;
+            padding-top: 68px;
+            opacity: root.confirming ? 0 : 1;
+            alignment: start;
+            spacing: 18px;
+            ActionButton {
+                text: root.view == 1 ? "Install root"
+                    : root.view == 6 && !root.failed-remove ? "Try again"
+                    : "Check status";
+                refresh-icon: root.view != 1;
+                focused: root.view == 1 ? root.install-focused
+                    : root.view == 6 ? root.retry-focused
+                    : root.check-focused;
+            }
+            if root.has-secondary: ActionButton {
+                text: root.view == 1 ? "Check status"
+                    : root.view == 5 ? "Remove access"
+                    : "Close";
+                refresh-icon: root.view == 1;
+                focused: root.view == 1 ? root.check-focused
+                    : root.view == 5 ? root.remove-focused
+                    : root.close-focused;
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.width - Theme.margin - self.width;
+        y: 278px;
+        width: 778px;
+        height: 500px;
+        border-radius: Theme.panel-radius;
+        background: Theme.panel;
+        HorizontalLayout {
+            x: 52px;
+            y: 16px;
+            width: parent.width - 104px;
+            height: 132px;
+            spacing: 16px;
+            Label {
+                horizontal-stretch: 1;
+                text: "Service";
+                font-size: Theme.lead;
+                font-weight: 600;
+            }
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        if root.busy: VerticalLayout {
+                            // Slint 1.19 drops the rotation on the shared Spinner's root.
+                            Mark {
+                                width: 28px;
+                                height: 28px;
+                                stroke-width: 3px;
+                                ink: root.signal-color;
+                                commands: "M21 12 A9 9 0 1 1 12 3";
+                                transform-rotation: mod(animation-tick(), 900ms) / 900ms * 360deg;
+                            }
+                        }
+                        if !root.busy: Rectangle {
+                            width: 26px;
+                            height: 26px;
+                            border-radius: 13px;
+                            background: root.signal-color.with-alpha(0.12);
+                            Rectangle {
+                                x: 6px;
+                                y: 6px;
+                                width: 14px;
+                                height: 14px;
+                                border-radius: 7px;
+                                background: root.signal-color;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Label {
+                            text: root.signal-text;
+                            font-weight: 500;
+                            color: root.signal-color;
+                        }
+                    }
+                }
+            }
+        }
+        ServiceRow {
+            x: 52px;
+            y: 148px;
+            width: parent.width - 104px;
+            icon: 0;
+            label: root.installing ? "SDB method" : "Last update";
+            value: root.installing ? root.method-sdb : root.last-update;
+        }
+        ServiceRow {
+            x: 52px;
+            y: 260px;
+            width: parent.width - 104px;
+            icon: 1;
+            label: root.installing ? "Loader method" : "Uptime";
+            value: root.installing ? root.method-loader : root.uptime;
+        }
+        ServiceRow {
+            x: 52px;
+            y: 372px;
+            width: parent.width - 104px;
+            icon: 2;
+            label: "Start with TV";
+            value: root.start-with-tv;
+        }
+    }
+
+    if root.confirming: ConfirmationBar {
+        width: 100%;
+        height: 100%;
+        removing: root.phase == 7;
+        confirm-yes: root.confirm-yes;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key(event.text, event.repeat);
+            accept
+        }
+    }
+}

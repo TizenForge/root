@@ -1,0 +1,39 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/TizenForge/root"
+publish = false
+
+[workspace.dependencies]
+tizenforge-app = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-slint = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-system = { git = "https://github.com/TizenForge/platform.git" }
+tizenforge-root-core = { path = "crates/tizenforge-root-core" }
+tizenforge-root-loopback = { path = "crates/tizenforge-root-loopback" }
+tizenforge-root-physmap = { path = "crates/tizenforge-root-physmap" }
+tizenforge-sdb = { git = "https://github.com/TizenForge/sdb.git" }
+tizenforge-root-bootstrap = { path = "crates/tizenforge-root-bootstrap" }
+tizenforge-root-client = { path = "crates/tizenforge-root-client" }
+libloading = { version = "0.8", default-features = false }
+log = "0.4"
+libc = "0.2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
