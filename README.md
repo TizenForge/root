@@ -1,6 +1,12 @@
+<img src="icon.svg" alt="" width="96" height="96">
+
 # TizenForge Root
 
 Persistent root access for TizenForge apps on Samsung TVs.
+
+![Root shows that the service is responding, when it last updated and how long it has been running. Check status and Remove access are on the left.](docs/app.jpg)
+
+*The screen shows example data.*
 
 The package replaces `/opt/etc/parseinfo.sh` with a boot hook. The hook starts a root
 service that loader uses to start apps with a non-owner context. The package has the
