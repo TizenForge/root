@@ -1,0 +1,15 @@
+[package]
+name = "tizenforge-root-reconcile"
+description = "Read-only vfs bind reconcile for TizenForge app code folders on rooted Samsung TVs"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root", "mount"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -1,0 +1,17 @@
+[package]
+name = "tizenforge-root-tizen3"
+description = "Host-side root bootstrap chain for Tizen 3 Samsung TVs"
+categories = ["os"]
+keywords = ["tizen", "samsung", "tv", "root", "bootstrap"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tizenforge-root-reconcile = { path = "../tizenforge-root-reconcile" }

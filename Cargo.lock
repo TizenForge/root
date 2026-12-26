@@ -4265,6 +4265,8 @@ dependencies = [
  "tizenforge-app",
  "tizenforge-packages",
  "tizenforge-root-bootstrap",
+ "tizenforge-root-physmap",
+ "tizenforge-root-shell",
 ]
 
 [[package]]
@@ -4296,11 +4298,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-root-reconcile"
+version = "0.2.0"
+
+[[package]]
 name = "tizenforge-root-service"
 version = "0.2.0"
 dependencies = [
  "libc",
  "tizenforge-root-core",
+ "tizenforge-root-reconcile",
 ]
 
 [[package]]
@@ -4326,6 +4333,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-root-tizen3"
+version = "0.2.0"
+dependencies = [
+ "tizenforge-root-reconcile",
+]
+
+[[package]]
 name = "tizenforge-root-ui"
 version = "0.2.0"
 dependencies = [
@@ -4337,6 +4351,8 @@ dependencies = [
  "tizenforge-root-bootstrap",
  "tizenforge-root-client",
  "tizenforge-root-core",
+ "tizenforge-root-physmap",
+ "tizenforge-root-shell",
  "tizenforge-slint",
  "tizenforge-system",
  "tizenforge-ui",

@@ -17,6 +17,7 @@ tizenforge-slint = { git = "https://github.com/TizenForge/platform.git" }
 tizenforge-system = { git = "https://github.com/TizenForge/platform.git" }
 tizenforge-root-core = { path = "crates/tizenforge-root-core" }
 tizenforge-root-physmap = { path = "crates/tizenforge-root-physmap" }
+tizenforge-root-reconcile = { path = "crates/tizenforge-root-reconcile" }
 tizenforge-sdb = { git = "https://github.com/TizenForge/sdb.git" }
 tizenforge-sdb-loopback = { git = "https://github.com/TizenForge/sdb.git" }
 tizenforge-root-bootstrap = { path = "crates/tizenforge-root-bootstrap" }

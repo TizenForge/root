@@ -15,3 +15,4 @@ workspace = true
 [dependencies]
 libc.workspace = true
 tizenforge-root-core.workspace = true
+tizenforge-root-reconcile.workspace = true

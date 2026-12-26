@@ -46,6 +46,17 @@
           archive = library "tizenforge-root-archive" "libtizenforge_root_archive.so";
           agent = library "tizenforge-root-agent" "libtizenforge_root_agent.so";
           session = library "tizenforge-root-session" "libtizenforge_root_session.so";
+          rootServiceTizen3 = loaderLib.nativeLibrary {
+            pname = "tizenforge-root-service-tizen3";
+            version = "0.2.0";
+            crate = ./.;
+            members = loaderLib.cargoMembers ./.;
+            package = "tizenforge-root-service";
+            library = "libtizenforge_root_service.so";
+            platform = platform;
+            glibc = "2.20";
+            tizen3 = true;
+          };
           rootMetadata = session.metadata;
           payload = pkgs.runCommand "tizenforge-root-payload" { passthru.metadata = rootMetadata; } ''
             mkdir -p $out
@@ -133,6 +144,7 @@
             default = app;
             inherit (app) debug;
             root-payload = payload;
+            root-service-tizen3 = rootServiceTizen3;
           };
           checks.${system} = app.checks;
           apps.${system} = app.apps;

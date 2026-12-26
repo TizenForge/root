@@ -13,9 +13,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tizenforge_root_core::host::{ABI, Host};
@@ -24,6 +24,10 @@ use tizenforge_root_core::service::{
     self, FLAG_DRAIN_TIMEOUT, FLAG_TIMED_OUT, MAX_COMMAND_LEN, OP_EXEC, OP_PING, ServiceStatus,
     error_reply, exit_frame, ping_reply, stderr_frame, stdout_frame, timeout_duration,
     validate_timeout,
+};
+use tizenforge_root_reconcile::{
+    Options as ReconcileOptions, ReconcileReport, ReconcileRequest, reconcile_and_mark,
+    report_text, scan_interval, socket_path as reconcile_socket_path, status_text,
 };
 
 const MAX_CONNECTIONS: usize = 16;
@@ -123,6 +127,7 @@ fn run(socket: &str) -> io::Result<()> {
             }
         }
     });
+    start_reconcile_threads();
     let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {
@@ -146,6 +151,152 @@ fn run(socket: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+struct ReconcileState {
+    options: ReconcileOptions,
+    lock: Mutex<()>,
+}
+
+impl ReconcileState {
+    fn new() -> ReconcileState {
+        ReconcileState {
+            options: ReconcileOptions::default(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    fn run(&self) -> ReconcileReport {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reconcile_and_mark(&self.options)
+    }
+
+    fn unmount_package(&self, package_id: &str) -> ReconcileReport {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tizenforge_root_reconcile::unmount_package(&self.options, package_id)
+    }
+
+    fn status(&self) -> String {
+        status_text(&self.options.done_path)
+    }
+}
+
+fn log_reconcile(what: &str, report: &ReconcileReport) {
+    if report.ok() {
+        eprintln!(
+            "root service: {what} reconcile: {} marked, {} mounted, {} unmounted, {} unchanged",
+            report.marked, report.mounted, report.unmounted, report.unchanged
+        );
+    } else {
+        eprintln!(
+            "root service: {what} reconcile: {} marked, {} mounted, {} unmounted, {} errors",
+            report.marked,
+            report.mounted,
+            report.unmounted,
+            report.errors.len()
+        );
+        for error in &report.errors {
+            eprintln!("root service: reconcile: {error}");
+        }
+    }
+}
+
+fn start_reconcile_threads() {
+    let state = Arc::new(ReconcileState::new());
+    {
+        let state = Arc::clone(&state);
+        thread::spawn(move || {
+            let report = state.run();
+            log_reconcile("boot", &report);
+        });
+    }
+    {
+        let state = Arc::clone(&state);
+        let socket = reconcile_socket_path();
+        thread::spawn(move || serve_reconcile(&socket, state));
+    }
+    if let Some(interval) = scan_interval() {
+        thread::spawn(move || {
+            loop {
+                thread::sleep(interval);
+                let report = state.run();
+                if !report.ok() || report.mounted > 0 || report.unmounted > 0 {
+                    log_reconcile("periodic", &report);
+                }
+            }
+        });
+    }
+}
+
+fn serve_reconcile(socket: &Path, state: Arc<ReconcileState>) -> io::Result<()> {
+    let _ = fs::remove_file(socket);
+    if let Some(parent) = socket.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let listener = UnixListener::bind(socket)?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o666))?;
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                let state = Arc::clone(&state);
+                thread::spawn(move || {
+                    let _ = handle_reconcile(stream, &state);
+                });
+            }
+            Err(error) => {
+                if error.kind() != io::ErrorKind::Interrupted {
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn handle_reconcile(mut stream: UnixStream, state: &ReconcileState) -> io::Result<()> {
+    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    let peer = peer(stream.as_raw_fd());
+    if let Err(message) = authorize(&peer) {
+        return stream.write_all(format!("error {message}\n").as_bytes());
+    }
+    let mut buffer = [0u8; 512];
+    let mut used = 0;
+    loop {
+        if used == buffer.len() {
+            break;
+        }
+        let count = stream.read(&mut buffer[used..])?;
+        if count == 0 {
+            break;
+        }
+        used += count;
+        if buffer[..used].contains(&b'\n') {
+            break;
+        }
+    }
+    let line = String::from_utf8_lossy(&buffer[..used]);
+    let reply = match ReconcileRequest::parse(&line) {
+        Some(ReconcileRequest::Run) => {
+            let report = state.run();
+            log_reconcile("request", &report);
+            report_text(&report)
+        }
+        Some(ReconcileRequest::Status) => state.status(),
+        Some(ReconcileRequest::Unmount(package_id)) => {
+            let report = state.unmount_package(&package_id);
+            log_reconcile("unmount", &report);
+            report_text(&report)
+        }
+        None => "error unknown request\n".into(),
+    };
+    stream.write_all(reply.as_bytes())
 }
 
 fn now_seconds() -> u64 {
