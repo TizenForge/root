@@ -1,10 +1,11 @@
-//! Read-only vfs bind reconcile for TizenForge app code folders.
+//! Read-only vfs bind reconcile for TizenForge ELF code files.
 //!
 //! UEP on Tizen 3 accepts unsigned code only from a read-only `vdfs` mount
-//! (`SfdUepCheckRWVDFS`). This crate finds TizenForge wrapper packages, mounts
-//! `bin` and `res/app` read-only, removes stale mounts and writes a boot done
-//! marker. The same process also serves the reconcile socket of the root
-//! service and the synchronous trigger used by installers.
+//! (`SfdUepCheckRWVDFS`). This crate finds TizenForge packages, mounts every
+//! ELF file under `bin`, `res/app` and `shared/res` read-only, removes stale
+//! mounts and writes a boot done marker. The same process also serves the
+//! reconcile socket of the root service and the synchronous trigger used by
+//! installers.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -24,8 +25,10 @@ pub const DEFAULT_SCAN_ROOTS: &[&str] = &["/opt/usr/apps", "/opt/usr/home/owner/
 pub const MARKER_FILE: &str = "res/tizenforge-app";
 /// The wrapper manifest metadata key. A wrapper has it in `tizen-manifest.xml`.
 pub const METADATA_KEY: &str = "http://tizenforge.github.io/metadata/apk.package";
-/// The code folders of a package, relative to the package root.
-pub const CODE_FOLDERS: &[&str] = &["bin", "res/app"];
+/// The loader manifest metadata key. Every TizenForge package has it.
+pub const LOADER_KEY: &str = "tizenforge.loader.library";
+/// The code folders of a package, relative to the package root. Reconcile scans each for ELF files.
+pub const CODE_FOLDERS: &[&str] = &["bin", "res/app", "shared/res"];
 /// The marker that the boot hook writes before it starts the root service.
 pub const EXPECTED_MARKER: &str = "/run/tizenforge-reconcile.expected";
 /// The done marker that the reconcile pass writes.
@@ -317,35 +320,92 @@ fn is_code_folder_path(path: &Path) -> bool {
     if name == "bin" {
         return true;
     }
-    name == "app" && path.parent().and_then(Path::file_name) == Some(OsStr::new("res"))
+    let parent = path.parent().and_then(Path::file_name);
+    (parent == Some(OsStr::new("res")) && name == "app")
+        || (parent == Some(OsStr::new("shared")) && name == "res")
 }
 
 fn canonical_or_self(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The package folder has the TizenForge wrapper marker. The marker is either
-/// the explicit `res/tizenforge-app` file or the wrapper metadata key.
+/// The package folder has a TizenForge marker: the explicit `res/tizenforge-app`
+/// file, the wrapper metadata key or the loader metadata key.
 fn has_marker(package: &Path) -> bool {
     if package.join(MARKER_FILE).is_file() {
         return true;
     }
     fs::read_to_string(package.join("tizen-manifest.xml"))
-        .is_ok_and(|manifest| manifest.contains(METADATA_KEY))
+        .is_ok_and(|manifest| manifest.contains(METADATA_KEY) || manifest.contains(LOADER_KEY))
+}
+
+fn is_elf_file(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok_and(|()| &magic == b"\x7fELF")
+}
+
+fn is_code_subpath(parts: &[&OsStr]) -> bool {
+    if parts.is_empty() {
+        return false;
+    }
+    if parts[0] == "bin" {
+        return true;
+    }
+    parts.len() >= 2
+        && ((parts[0] == "res" && parts[1] == "app") || (parts[0] == "shared" && parts[1] == "res"))
+}
+
+fn is_in_package_code_folders(path: &Path, package: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(package) else {
+        return false;
+    };
+    let parts: Vec<&OsStr> = relative.iter().collect();
+    is_code_subpath(&parts)
+}
+
+fn collect_elf_files(
+    dir: &Path,
+    package: &Path,
+    seen_dirs: &mut HashSet<PathBuf>,
+    files: &mut HashSet<PathBuf>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        let real = canonical_or_self(&path);
+        if !is_in_package_code_folders(&real, package) {
+            continue;
+        }
+        if metadata.is_dir() {
+            if seen_dirs.insert(real.clone()) {
+                collect_elf_files(&real, package, seen_dirs, files);
+            }
+        } else if metadata.is_file() && is_elf_file(&real) {
+            files.insert(real);
+        }
+    }
 }
 
 struct Scan {
     scanned: usize,
     marked: usize,
-    folders: Vec<PathBuf>,
+    packages: Vec<PathBuf>,
+    files: Vec<PathBuf>,
 }
 
 fn scan(roots: &[PathBuf]) -> Scan {
     let mut seen_packages = HashSet::new();
-    let mut seen_folders = HashSet::new();
-    let mut folders = Vec::new();
+    let mut seen_files = HashSet::new();
     let mut scanned = 0;
     let mut marked = 0;
+    let mut marked_packages = Vec::new();
     for root in roots {
         let root = canonical_or_self(root);
         let Ok(entries) = fs::read_dir(&root) else {
@@ -368,6 +428,7 @@ fn scan(roots: &[PathBuf]) -> Scan {
                 continue;
             }
             marked += 1;
+            marked_packages.push(package.clone());
             for folder in CODE_FOLDERS {
                 let candidate = package.join(folder);
                 let Ok(metadata) = fs::metadata(&candidate) else {
@@ -377,20 +438,22 @@ fn scan(roots: &[PathBuf]) -> Scan {
                     continue;
                 }
                 let real = canonical_or_self(&candidate);
-                if !is_code_folder_path(&real) || !real.starts_with(&root) {
+                if !is_code_folder_path(&real) || !is_in_package_code_folders(&real, &package) {
                     continue;
                 }
-                if seen_folders.insert(real.clone()) {
-                    folders.push(real);
-                }
+                let mut seen_dirs = HashSet::new();
+                seen_dirs.insert(real.clone());
+                collect_elf_files(&real, &package, &mut seen_dirs, &mut seen_files);
             }
         }
     }
-    folders.sort();
+    let mut files: Vec<PathBuf> = seen_files.into_iter().collect();
+    files.sort();
     Scan {
         scanned,
         marked,
-        folders,
+        packages: marked_packages,
+        files,
     }
 }
 
@@ -494,15 +557,57 @@ fn mount_read_only(
     }
 }
 
-fn managed_target(entry: &MountEntry, roots: &[PathBuf]) -> bool {
-    if !is_code_folder_path(&entry.target) {
+fn code_folder_components(parts: &[&OsStr]) -> bool {
+    parts.len() >= 2 && is_code_subpath(&parts[1..])
+}
+
+fn is_code_mount_path(path: &Path, root: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
         return false;
-    }
-    let target = canonical_or_self(&entry.target);
-    roots.iter().any(|root| {
-        let root = canonical_or_self(root);
-        target.starts_with(&root) || entry.target.starts_with(&root)
-    })
+    };
+    let parts: Vec<&OsStr> = relative.iter().collect();
+    code_folder_components(&parts)
+}
+
+fn is_under_code_folder(target: &Path, root: &Path) -> bool {
+    is_code_mount_path(target, root)
+        || is_code_mount_path(&canonical_or_self(target), &canonical_or_self(root))
+}
+
+fn matches_package_path(path: &Path, root: &Path, package_id: &str) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let parts: Vec<&OsStr> = relative.iter().collect();
+    parts.len() >= 2 && parts.first().and_then(|part| part.to_str()) == Some(package_id)
+}
+
+fn is_package_path(path: &Path, root: &Path, package_id: &str) -> bool {
+    matches_package_path(path, root, package_id)
+        || matches_package_path(
+            &canonical_or_self(path),
+            &canonical_or_self(root),
+            package_id,
+        )
+}
+
+fn is_under_package(target: &Path, package: &Path) -> bool {
+    let is_descendant = |path: &Path, root: &Path| {
+        path.strip_prefix(root)
+            .is_ok_and(|relative| relative.components().next().is_some())
+    };
+    is_descendant(target, package)
+        || is_descendant(&canonical_or_self(target), &canonical_or_self(package))
+}
+
+fn managed_target(entry: &MountEntry, roots: &[PathBuf], packages: &[PathBuf]) -> bool {
+    entry.is_vdfs()
+        && (roots
+            .iter()
+            .any(|root| is_under_code_folder(&entry.target, root))
+            || packages
+                .iter()
+                .any(|package| is_under_package(&entry.target, package)))
 }
 
 /// Runs one reconcile pass against the given mount state.
@@ -516,7 +621,7 @@ pub fn reconcile_with(options: &Options, state: &mut dyn MountState) -> Reconcil
         unchanged: 0,
         errors: Vec::new(),
     };
-    let desired: HashSet<PathBuf> = scan.folders.iter().cloned().collect();
+    let desired: HashSet<PathBuf> = scan.files.iter().cloned().collect();
     let initial = match state.mounts() {
         Ok(mounts) => mounts,
         Err(error) => {
@@ -527,7 +632,7 @@ pub fn reconcile_with(options: &Options, state: &mut dyn MountState) -> Reconcil
     // Remove stale bind mounts first. A read-only mount can block a package update.
     let mut stale_targets = Vec::new();
     for entry in &initial {
-        if managed_target(entry, &options.scan_roots) {
+        if managed_target(entry, &options.scan_roots, &scan.packages) {
             let target = canonical_or_self(&entry.target);
             if !desired.contains(&target) && !stale_targets.contains(&target) {
                 stale_targets.push(target);
@@ -537,7 +642,7 @@ pub fn reconcile_with(options: &Options, state: &mut dyn MountState) -> Reconcil
     for target in stale_targets {
         unmount_stack(state, &target, &mut report);
     }
-    for target in &scan.folders {
+    for target in &scan.files {
         let mounts = match state.mounts() {
             Ok(mounts) => mounts,
             Err(error) => {
@@ -594,15 +699,17 @@ pub fn unmount_package_with(
         }
     };
     let mut targets = Vec::new();
-    for root in &options.scan_roots {
-        for folder in CODE_FOLDERS {
-            let candidate = root.join(package_id).join(folder);
-            let canonical = canonical_or_self(&candidate);
-            for target in [candidate, canonical] {
-                if !targets.contains(&target) && !mounts_for(&initial, &target).is_empty() {
-                    targets.push(target);
-                }
-            }
+    for entry in &initial {
+        if !entry.is_vdfs() {
+            continue;
+        }
+        let target = canonical_or_self(&entry.target);
+        let matches = options
+            .scan_roots
+            .iter()
+            .any(|root| is_package_path(&target, root, package_id));
+        if matches && !targets.contains(&target) {
+            targets.push(target);
         }
     }
     for target in targets {
@@ -902,11 +1009,46 @@ mod tests {
         Temp(base)
     }
 
+    const ELF_NAMES: &[&str] = &[
+        "bin/libtfhost.so",
+        "bin/tfhost",
+        "res/app/libapp.so",
+        "res/app/lib/libnative.so",
+        "shared/res/libhost.so",
+        "shared/res/art/bin/dex2oat",
+        "shared/res/art/lib/boot.oat",
+    ];
+
+    fn elf(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"\x7fELFtest").unwrap();
+    }
+
+    fn elf_paths(root: &Path) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = ELF_NAMES
+            .iter()
+            .map(|name| canonical_or_self(&root.join(name)))
+            .collect();
+        paths.sort();
+        paths
+    }
+
     fn package(base: &Path, id: &str, marked: bool) {
         let root = base.join("apps").join(id);
-        fs::create_dir_all(root.join("bin")).unwrap();
-        fs::create_dir_all(root.join("res/app")).unwrap();
+        for folder in CODE_FOLDERS {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        fs::create_dir_all(root.join("res/app/lib")).unwrap();
+        fs::create_dir_all(root.join("shared/res/art/bin")).unwrap();
+        fs::create_dir_all(root.join("shared/res/art/lib")).unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
+        for name in ELF_NAMES {
+            elf(&root.join(name));
+        }
+        fs::write(root.join("bin/script.sh"), b"#!/bin/sh\n").unwrap();
+        fs::write(root.join("res/app/session.json"), b"{}").unwrap();
+        fs::write(root.join("shared/res/app.apk"), b"PK\x03\x04data").unwrap();
+        fs::write(root.join("shared/res/app.vdex"), b"vdexdata").unwrap();
         if marked {
             fs::write(
                 root.join("tizen-manifest.xml"),
@@ -994,28 +1136,40 @@ mod tests {
     }
 
     #[test]
-    fn tizen3_mounts_with_two_steps_and_is_idempotent() {
+    fn tizen3_mounts_each_elf_file_with_two_steps_and_is_idempotent() {
         let temp = temp();
         package(&temp.0, "a", true);
         package(&temp.0, "b", false);
+        let files = elf_paths(&temp.0.join("apps/a"));
         let mut state = Fake::default();
         let options = options(&temp.0, Profile::Tizen3);
         let report = reconcile_with(&options, &mut state);
         assert!(report.ok(), "{:?}", report.errors);
         assert_eq!((report.scanned, report.marked), (2, 1));
-        assert_eq!(report.mounted, 2);
-        assert_eq!(
-            state.actions,
-            vec![
-                format!("bind {}", temp.0.join("apps/a/bin").display()),
-                format!("remount,ro {}", temp.0.join("apps/a/bin").display()),
-                format!("bind {}", temp.0.join("apps/a/res/app").display()),
-                format!("remount,ro {}", temp.0.join("apps/a/res/app").display()),
-            ]
-        );
+        assert_eq!(report.mounted, files.len());
+        assert_eq!(state.actions.len(), files.len() * 2);
+        for file in &files {
+            assert!(
+                !state
+                    .actions
+                    .contains(&format!("bind {}", file.parent().unwrap().display()))
+            );
+            assert!(state.actions.contains(&format!("bind {}", file.display())));
+            assert!(
+                state
+                    .actions
+                    .contains(&format!("remount,ro {}", file.display()))
+            );
+        }
+        for skipped in ["script.sh", "session.json", "app.apk", "app.vdex"] {
+            assert!(
+                state.actions.iter().all(|action| !action.contains(skipped)),
+                "{skipped} was mounted"
+            );
+        }
         let again = reconcile_with(&options, &mut state);
         assert!(again.ok());
-        assert_eq!(again.unchanged, 2);
+        assert_eq!(again.unchanged, files.len());
         assert_eq!(again.mounted, 0);
     }
 
@@ -1023,6 +1177,7 @@ mod tests {
     fn tizen4plus_adds_the_third_bind() {
         let temp = temp();
         package(&temp.0, "a", true);
+        let files = elf_paths(&temp.0.join("apps/a"));
         let mut state = Fake::default();
         let options = options(&temp.0, Profile::Tizen4Plus);
         let report = reconcile_with(&options, &mut state);
@@ -1033,7 +1188,7 @@ mod tests {
                 .iter()
                 .filter(|action| action.starts_with("bind"))
                 .count(),
-            4
+            files.len() * 2
         );
         assert_eq!(
             state
@@ -1041,10 +1196,10 @@ mod tests {
                 .iter()
                 .filter(|action| action.starts_with("remount"))
                 .count(),
-            2
+            files.len()
         );
-        for folder in ["bin", "res/app"] {
-            let entries = state.entries(&temp.0.join("apps/a").join(folder));
+        for file in &files {
+            let entries = state.entries(file);
             assert_eq!(entries.len(), 2);
             assert!(topmost(&entries).unwrap().is_read_only_vdfs());
         }
@@ -1054,6 +1209,7 @@ mod tests {
     fn stale_and_unmarked_mounts_are_removed() {
         let temp = temp();
         package(&temp.0, "a", true);
+        let files = elf_paths(&temp.0.join("apps/a"));
         let mut state = Fake::default();
         let options = options(&temp.0, Profile::Tizen4Plus);
         let report = reconcile_with(&options, &mut state);
@@ -1063,7 +1219,7 @@ mod tests {
         let report = reconcile_with(&options, &mut state);
         assert!(report.ok(), "{:?}", report.errors);
         assert_eq!(report.mounted, 0);
-        assert!(report.unmounted >= 2);
+        assert_eq!(report.unmounted, files.len() * 2);
         assert!(state.mounts.is_empty(), "{:?}", state.mounts);
     }
 
@@ -1072,22 +1228,156 @@ mod tests {
         let temp = temp();
         package(&temp.0, "a", true);
         let mut state = Fake::default();
-        let folder = canonical_or_self(&temp.0.join("apps/a/bin"));
+        let file = canonical_or_self(&temp.0.join("apps/a/bin/tfhost"));
         state.mounts.push(MountEntry {
             id: Some(1),
-            target: folder.clone(),
+            target: file.clone(),
             fstype: "vdfs".into(),
             options: "rw".into(),
         });
         let options = options(&temp.0, Profile::Tizen3);
         let report = reconcile_with(&options, &mut state);
         assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, 1);
         assert!(
             state
-                .entries(&folder)
+                .entries(&file)
                 .iter()
                 .all(|entry| entry.is_read_only_vdfs())
         );
+    }
+
+    #[test]
+    fn a_tmpfs_data_mount_in_a_code_folder_is_not_removed() {
+        let temp = temp();
+        package(&temp.0, "a", true);
+        let data = temp.0.join("apps/a/shared/res/atl/fonts/NotoSans.ttf");
+        fs::create_dir_all(data.parent().unwrap()).unwrap();
+        fs::write(&data, b"font").unwrap();
+        let target = canonical_or_self(&data);
+        let mut state = Fake::default();
+        state.mounts.push(MountEntry {
+            id: Some(1),
+            target: target.clone(),
+            fstype: "tmpfs".into(),
+            options: "rw".into(),
+        });
+        let options = options(&temp.0, Profile::Tizen3);
+        let report = reconcile_with(&options, &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, 0);
+        assert_eq!(state.entries(&target).len(), 1);
+        assert!(
+            state
+                .actions
+                .iter()
+                .all(|action| !action.contains("NotoSans"))
+        );
+        let report = unmount_package_with(&options, "a", &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, ELF_NAMES.len());
+        assert_eq!(state.entries(&target).len(), 1);
+    }
+
+    #[test]
+    fn old_directory_mounts_are_removed() {
+        let temp = temp();
+        package(&temp.0, "a", true);
+        let files = elf_paths(&temp.0.join("apps/a"));
+        let mut state = Fake::default();
+        for folder in CODE_FOLDERS {
+            state.next_id += 1;
+            state.mounts.push(MountEntry {
+                id: Some(state.next_id),
+                target: canonical_or_self(&temp.0.join("apps/a").join(folder)),
+                fstype: "vdfs".into(),
+                options: "ro,relatime".into(),
+            });
+        }
+        let options = options(&temp.0, Profile::Tizen3);
+        let report = reconcile_with(&options, &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, CODE_FOLDERS.len());
+        assert_eq!(state.mounts.len(), files.len());
+        assert!(
+            state
+                .mounts
+                .iter()
+                .all(|entry| files.contains(&entry.target))
+        );
+    }
+
+    #[test]
+    fn a_symlink_to_an_elf_file_mounts_the_file_once() {
+        let temp = temp();
+        package(&temp.0, "a", true);
+        let link = temp.0.join("apps/a/res/app/lib/libnative-link.so");
+        std::os::unix::fs::symlink("libnative.so", &link).unwrap();
+        let files = elf_paths(&temp.0.join("apps/a"));
+        let mut state = Fake::default();
+        let options = options(&temp.0, Profile::Tizen3);
+        let report = reconcile_with(&options, &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.mounted, files.len());
+        assert!(
+            state
+                .actions
+                .iter()
+                .all(|action| !action.contains("libnative-link"))
+        );
+    }
+
+    #[test]
+    fn a_symlink_to_an_elf_outside_the_code_folders_is_skipped() {
+        let temp = temp();
+        package(&temp.0, "a", true);
+        let outside = temp.0.join("apps/a/data/liboutside.so");
+        elf(&outside);
+        let link = temp.0.join("apps/a/res/app/liboutside.so");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let files = elf_paths(&temp.0.join("apps/a"));
+        let mut state = Fake::default();
+        let options = options(&temp.0, Profile::Tizen3);
+        let report = reconcile_with(&options, &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.mounted, files.len());
+        assert_eq!(state.mounts.len(), files.len());
+        assert!(
+            state
+                .actions
+                .iter()
+                .all(|action| !action.contains("liboutside"))
+        );
+    }
+
+    #[test]
+    fn a_stale_vdfs_mount_outside_the_code_folders_is_removed() {
+        let temp = temp();
+        package(&temp.0, "a", true);
+        let outside = temp.0.join("apps/a/data/outside.so");
+        elf(&outside);
+        let target = canonical_or_self(&outside);
+        let mut state = Fake::default();
+        state.mounts.push(MountEntry {
+            id: Some(1),
+            target: target.clone(),
+            fstype: "vdfs".into(),
+            options: "ro,relatime".into(),
+        });
+        let options = options(&temp.0, Profile::Tizen3);
+        let report = reconcile_with(&options, &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, 1);
+        assert_eq!(state.entries(&target).len(), 0);
+        state.mounts.push(MountEntry {
+            id: Some(99),
+            target: target.clone(),
+            fstype: "vdfs".into(),
+            options: "ro,relatime".into(),
+        });
+        let report = unmount_package_with(&options, "a", &mut state);
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(state.entries(&target).len(), 0);
     }
 
     #[test]
@@ -1173,6 +1463,14 @@ mod tests {
         let plain = temp.0.join("apps/c");
         fs::create_dir_all(&plain).unwrap();
         assert!(!has_marker(&plain));
+        let native = temp.0.join("apps/d");
+        fs::create_dir_all(&native).unwrap();
+        fs::write(
+            native.join("tizen-manifest.xml"),
+            format!("<metadata key=\"{LOADER_KEY}\" value=\"libapp.so\"/>"),
+        )
+        .unwrap();
+        assert!(has_marker(&native));
     }
 
     #[test]
@@ -1181,11 +1479,16 @@ mod tests {
         package(&temp.0, "a", true);
         fs::remove_dir_all(temp.0.join("apps/a/bin")).unwrap();
         fs::create_dir_all(temp.0.join("outside")).unwrap();
+        elf(&temp.0.join("outside/tool"));
         std::os::unix::fs::symlink(temp.0.join("outside"), temp.0.join("apps/a/bin")).unwrap();
+        let remaining = ELF_NAMES
+            .iter()
+            .filter(|name| !name.starts_with("bin/"))
+            .count();
         let mut state = Fake::default();
         let report = reconcile_with(&options(&temp.0, Profile::Tizen3), &mut state);
         assert!(report.ok());
-        assert_eq!(report.mounted, 1);
+        assert_eq!(report.mounted, remaining);
         assert!(
             state
                 .actions
@@ -1228,22 +1531,26 @@ mod tests {
         package(&temp.0, "a", true);
         package(&temp.0, "b", true);
         let options = options(&temp.0, Profile::Tizen3);
+        let files = elf_paths(&temp.0.join("apps/a"));
         let mut state = Fake::default();
         let report = reconcile_with(&options, &mut state);
         assert!(report.ok());
         let report = unmount_package_with(&options, "a", &mut state);
         assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(report.unmounted, files.len());
+        let package_a = canonical_or_self(&temp.0.join("apps/a"));
+        let package_b = canonical_or_self(&temp.0.join("apps/b"));
         assert!(
             state
                 .mounts
                 .iter()
-                .all(|entry| !entry.target.starts_with(temp.0.join("apps/a")))
+                .all(|entry| !entry.target.starts_with(&package_a))
         );
         assert!(
             state
                 .mounts
                 .iter()
-                .any(|entry| entry.target.starts_with(temp.0.join("apps/b")))
+                .all(|entry| entry.target.starts_with(&package_b))
         );
     }
 }

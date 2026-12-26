@@ -153,11 +153,15 @@ mkdir -p /run
 printf 'version 1\n' > @EXPECTED@
 rm -f @DONE@
 
-# UEP accepts unsigned code only from a read-only vdfs mount. Tizen 3 has a shared
-# mount namespace, so two mount commands are enough.
+# UEP accepts unsigned code only from a read-only vdfs file mount. A directory
+# bind does not exempt its files. Tizen 3 has a shared mount namespace, so two
+# mount commands per file are enough.
 if [ -d "$ASSET_DIR" ]; then
-  mount --bind "$ASSET_DIR" "$ASSET_DIR" 2>/dev/null
-  mount -o remount,ro,bind "$ASSET_DIR" 2>/dev/null
+  for asset in "$ASSET_DIR"/*; do
+    [ -f "$asset" ] || continue
+    mount --bind "$asset" "$asset" 2>/dev/null
+    mount -o remount,ro,bind "$asset" 2>/dev/null
+  done
 fi
 
 # A shared-object-only host build can set TIZENFORGE_TFHOST or add $ASSET_DIR/run-tfhost.
@@ -301,8 +305,10 @@ mod tests {
         assert!(hook.contains("ASSET_DIR=/opt/usr/home/owner/tizenforge-root"));
         assert!(hook.contains(EXPECTED_MARKER));
         assert!(hook.contains(DONE_MARKER));
-        assert!(hook.contains("mount --bind \"$ASSET_DIR\" \"$ASSET_DIR\""));
-        assert!(hook.contains("mount -o remount,ro,bind \"$ASSET_DIR\""));
+        assert!(hook.contains("for asset in \"$ASSET_DIR\"/*; do"));
+        assert!(hook.contains("mount --bind \"$asset\" \"$asset\""));
+        assert!(hook.contains("mount -o remount,ro,bind \"$asset\""));
+        assert!(!hook.contains("mount --bind \"$ASSET_DIR\""));
         assert!(hook.contains(
             "$ASSET_DIR/tfhost --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR --data-dir $BASE/tizenforge-root-data -- /run/tizenforge-root.sock"
         ));

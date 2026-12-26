@@ -88,6 +88,16 @@ pub struct TeardownReport {
 const OLD_ROOTD_JOB_TEMPLATE: &str = r##"STATUS=@STATUS@
 sp=$(awk '/^pid /{print $2; exit}' "$STATUS" 2>/dev/null)
 if [ -n "$sp" ]; then kill -9 "$sp" 2>/dev/null; fi
+if [ -d @ASSET_DIR@ ]; then
+  for asset in @ASSET_DIR@/*; do
+    [ -f "$asset" ] || continue
+    i=0
+    while [ $i -lt 4 ]; do
+      umount "$asset" 2>/dev/null || break
+      i=$((i+1))
+    done
+  done
+fi
 i=0
 while [ $i -lt 8 ]; do
   umount @ASSET_DIR@ 2>/dev/null || break
@@ -102,6 +112,16 @@ echo killed
 const TEARDOWN_JOB_TEMPLATE: &str = r##"STATUS=@STATUS@
 sp=$(awk '/^pid /{print $2; exit}' "$STATUS" 2>/dev/null)
 if [ -n "$sp" ]; then kill -9 "$sp" 2>/dev/null; fi
+if [ -d @ASSET_DIR@ ]; then
+  for asset in @ASSET_DIR@/*; do
+    [ -f "$asset" ] || continue
+    i=0
+    while [ $i -lt 4 ]; do
+      umount "$asset" 2>/dev/null || break
+      i=$((i+1))
+    done
+  done
+fi
 i=0
 while [ $i -lt 8 ]; do
   umount @ASSET_DIR@ 2>/dev/null || break
@@ -476,6 +496,8 @@ mod tests {
         };
         let script = teardown_job(&config, 4242);
         assert!(script.contains("umount '/opt/usr/home/owner/tizenforge-root'"));
+        assert!(script.contains("for asset in '/opt/usr/home/owner/tizenforge-root'/*; do"));
+        assert!(script.contains("umount \"$asset\""));
         assert!(script.contains("rm -f '/opt/usr/home/owner/hooks/50-tizenforge.sh'"));
         assert!(script.contains("rm -rf '/opt/usr/home/owner/tizenforge-root'"));
         assert!(script.contains("kill -9 4242"));
