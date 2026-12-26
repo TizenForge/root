@@ -26,13 +26,29 @@ Each tool owns one hook file:
 - Vetro owns `/opt/etc/root-hooks.d/40-vetro.sh` and `41-vetro-persist.sh`.
 
 The TizenForge hook file gives the embedded, base64-encoded supervisor to `/bin/bash -c`. The
-supervisor copies `TizenForge.Loader.dll`, `libtfloader.so` and
-`libtizenforge_root_service.so` from the installed package to `/opt/etc/tizenforge-root`. It
-writes the .NET dependencies and runtime configuration for .NET 6 and .NET 3.1. It selects the
-runtime from `corerun`, `/usr/bin/dotnet --list-runtimes` or the runtime folders. It starts the
-.NET host with `corerun` when it is present, with `/usr/bin/dotnet-inhouse` or `/usr/bin/dotnet`
-otherwise. It gives the host `libtizenforge_root_service.so` and the socket path. If the
-service exits, the supervisor sleeps 2 s and starts it again. Service output goes to
+supervisor copies `TizenForge.Loader.dll`, `libtfloader.so`, `TizenForge.Loader.deps.json`,
+`TizenForge.Loader.runtimeconfig.json`, `tfdotnet` and `libtizenforge_root_service.so` from
+the installed package to `/opt/etc/tizenforge-root/runtime`. It also writes the .NET 6 and .NET
+3.1 dependency and runtime configuration files for the fallback hosts. The supervisor sets the
+Smack floor label `_` on the runtime files and folders with `chsmack -a _`, so every context can
+execute them without a Smack rule. It creates `/run/tizenforge-root-view` and bind-mounts each
+runtime file into the view. It remounts each bind mount read-only on the runtime file too, then
+binds the read-only file once more for the slave mount namespaces. UEP accepts the unsigned host
+from these read-only `vdfs` mounts, and the view is outside `/opt`, so the rule for the
+writeable `/opt` paths does not apply. A lock directory next to the socket holds the pid of the
+live supervisor. A second hook run exits before it changes any mount. The supervisor starts a
+host without arguments and accepts it when it exits with code 2, the usage exit code of
+`tfdotnet`. If direct exec of the dynamic host fails, it starts the host through
+`/lib/ld-linux.so.3` or `/lib/ld-linux-armhf.so.3` after the same probe. It selects
+`$VIEW/tfdotnet`, `$RUNTIME/tfdotnet` directly and through the loader, `corerun`,
+`/usr/bin/dotnet-inhouse`, a dynamic loader with `/usr/bin/dotnet`, or `/usr/bin/dotnet` directly.
+It starts the selected host with `TizenForge.Loader.dll`, the library
+`libtizenforge_root_service.so`, the base folder and the data folder. `tfdotnet` finds the
+CoreCLR runtime of the TV, loads `libcoreclr.so`, and starts the managed host. The host takes
+the socket path as its argument. The privilege switch also starts the view host and the package
+host directly and through the dynamic loader with the `TizenForge.Loader.dll` of the app package,
+and tries the other hosts when a host exits with code 126 or 127. If the service exits, the
+supervisor sleeps 2 s and starts it again. Service output goes to
 `/opt/etc/tizenforge-root/service.log`.
 
 The canonical vendor backup is `/opt/etc/parseinfo.sh.vendor`. The home app backup

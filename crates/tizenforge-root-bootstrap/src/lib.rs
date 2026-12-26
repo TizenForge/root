@@ -145,6 +145,7 @@ impl Paths {
         self.package_root
             .join("bin/TizenForge.Loader.dll")
             .is_file()
+            && self.package_root.join("bin/tfdotnet").is_file()
             && self
                 .package_root
                 .join("res/app/libtizenforge_root_service.so")
@@ -161,66 +162,140 @@ pub fn render_supervisor(paths: &Paths) -> String {
     let dir = shell_quote(&paths.root_dir.to_string_lossy());
     let package = shell_quote(&paths.package_root.to_string_lossy());
     let socket = shell_quote(&paths.socket_path.to_string_lossy());
+    let run_dir = shell_quote(
+        &paths
+            .socket_path
+            .parent()
+            .unwrap_or_else(|| Path::new("/run"))
+            .to_string_lossy(),
+    );
+    let view_dir = paths
+        .socket_path
+        .parent()
+        .unwrap_or_else(|| Path::new("/run"))
+        .join("tizenforge-root-view");
+    let view = shell_quote(&view_dir.to_string_lossy());
     let deps6 = String::from_utf8_lossy(&archive_host_deps(Runtime::Net6)).into_owned();
     let deps31 = String::from_utf8_lossy(&archive_host_deps(Runtime::Net31)).into_owned();
     let cfg6 = String::from_utf8_lossy(archive_host_runtime_config(Runtime::Net6)).into_owned();
     let cfg31 = String::from_utf8_lossy(archive_host_runtime_config(Runtime::Net31)).into_owned();
     format!(
-        r#"DIR={dir}
+        r#"# TIZENFORGE_ROOT_SUPERVISOR
+DIR={dir}
 PACKAGE={package}
 SOCKET={socket}
-/bin/mkdir -p "$DIR/res/app" "$DIR/data" 2>/dev/null || exit 0
-/bin/cp -f "$PACKAGE/bin/TizenForge.Loader.dll" "$DIR/TizenForge.Loader.dll" 2>/dev/null || exit 0
-/bin/cp -f "$PACKAGE/bin/libtfloader.so" "$DIR/libtfloader.so" 2>/dev/null || exit 0
-/bin/cp -f "$PACKAGE/res/app/libtizenforge_root_service.so" "$DIR/res/app/libtizenforge_root_service.so" 2>/dev/null || exit 0
-/bin/chmod 0755 "$DIR" "$DIR/res" "$DIR/res/app" 2>/dev/null
-/bin/chmod 0644 "$DIR/TizenForge.Loader.dll" "$DIR/libtfloader.so" "$DIR/res/app/libtizenforge_root_service.so" 2>/dev/null
-cat > "$DIR/deps-net6.json" <<'TF_NET6_DEPS'
+RUNDIR={run_dir}
+VIEW={view}
+RUNTIME="$DIR/runtime"
+DATA="$DIR/data"
+FILES="tfdotnet libtfloader.so TizenForge.Loader.dll TizenForge.Loader.deps.json TizenForge.Loader.runtimeconfig.json res/app/libtizenforge_root_service.so"
+LOCK="$RUNDIR/tizenforge-root-supervisor.lock"
+if ! /bin/mkdir "$LOCK" 2>/dev/null; then
+  old=$(cat "$LOCK/pid" 2>/dev/null)
+  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+    case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in
+      *TIZENFORGE_ROOT_SUPERVISOR*) exit 0 ;;
+    esac
+  fi
+  /bin/mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null
+  if ! /bin/mkdir "$LOCK" 2>/dev/null; then
+    echo "supervisor lock is held" >> "$DIR/service.log"
+    exit 1
+  fi
+  /bin/rm -rf "$LOCK.stale.$$" 2>/dev/null
+fi
+echo $$ > "$LOCK/pid" 2>/dev/null
+trap '/bin/rm -rf "$LOCK" 2>/dev/null' EXIT
+for f in $FILES; do
+  /bin/umount "$VIEW/$f" 2>/dev/null
+  /bin/umount "$RUNTIME/$f" 2>/dev/null
+done
+/bin/umount "$VIEW" 2>/dev/null
+/bin/umount "$RUNTIME" 2>/dev/null
+/bin/mkdir -p "$RUNTIME/res/app" "$DATA" "$VIEW/res/app" 2>/dev/null || exit 0
+/bin/cp -f "$PACKAGE/bin/TizenForge.Loader.dll" "$RUNTIME/TizenForge.Loader.dll" 2>/dev/null || exit 0
+/bin/cp -f "$PACKAGE/bin/libtfloader.so" "$RUNTIME/libtfloader.so" 2>/dev/null || exit 0
+/bin/cp -f "$PACKAGE/res/app/libtizenforge_root_service.so" "$RUNTIME/res/app/libtizenforge_root_service.so" 2>/dev/null || exit 0
+/bin/cp -f "$PACKAGE/bin/tfdotnet" "$RUNTIME/tfdotnet" 2>/dev/null || exit 0
+cat > "$RUNTIME/deps-net6.json" <<'TF_NET6_DEPS'
 {deps6}
 TF_NET6_DEPS
-cat > "$DIR/deps-net31.json" <<'TF_NET31_DEPS'
+cat > "$RUNTIME/deps-net31.json" <<'TF_NET31_DEPS'
 {deps31}
 TF_NET31_DEPS
-cat > "$DIR/runtimeconfig-net6.json" <<'TF_NET6_CONFIG'
+cat > "$RUNTIME/runtimeconfig-net6.json" <<'TF_NET6_CONFIG'
 {cfg6}
 TF_NET6_CONFIG
-cat > "$DIR/runtimeconfig-net31.json" <<'TF_NET31_CONFIG'
+cat > "$RUNTIME/runtimeconfig-net31.json" <<'TF_NET31_CONFIG'
 {cfg31}
 TF_NET31_CONFIG
 if [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ]; then R=net6
 elif /usr/bin/dotnet --list-runtimes 2>/dev/null | grep -Eq 'Microsoft[.]NETCore[.]App ([6-9]|[1-9][0-9])[.]'; then R=net6
 elif ls /usr/share/dotnet/shared/Microsoft.NETCore.App 2>/dev/null | grep -Eq '^([6-9]|[1-9][0-9])[.]'; then R=net6
 else R=net31; fi
-/bin/cp -f "$DIR/deps-$R.json" "$DIR/TizenForge.Loader.deps.json"
-/bin/cp -f "$DIR/runtimeconfig-$R.json" "$DIR/TizenForge.Loader.runtimeconfig.json"
-/bin/chmod 0644 "$DIR/TizenForge.Loader.deps.json" "$DIR/TizenForge.Loader.runtimeconfig.json" 2>/dev/null
-if [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ]; then
-  HOST=/usr/share/dotnet.tizen/netcoreapp/corerun
-  MODE=direct
-elif [ -x /usr/bin/dotnet ]; then
-  HOST=/usr/bin/dotnet
-  MODE=direct
-elif [ -x /usr/bin/dotnet-inhouse ]; then
-  HOST=/usr/bin/dotnet-inhouse
-  MODE=inhouse
-  CLR=
-  for base in /usr/share/dotnet/shared/Microsoft.NETCore.App /usr/share/dotnet.tizen/netcoreapp; do
-    for entry in "$base"/*; do
-      [ -f "$entry/libcoreclr.so" ] && CLR=$entry
-    done
-  done
-else
-  echo "no .NET host" >> "$DIR/service.log"
-  exit 1
+/bin/cp -f "$RUNTIME/deps-$R.json" "$RUNTIME/TizenForge.Loader.deps.json" 2>/dev/null || exit 1
+/bin/cp -f "$RUNTIME/runtimeconfig-$R.json" "$RUNTIME/TizenForge.Loader.runtimeconfig.json" 2>/dev/null || exit 1
+/bin/chmod 0755 "$RUNTIME" "$RUNTIME/res" "$RUNTIME/res/app" "$VIEW" "$VIEW/res" "$VIEW/res/app" 2>/dev/null
+/bin/chmod 0755 "$RUNTIME/tfdotnet" 2>/dev/null
+/bin/chmod 0644 "$RUNTIME/TizenForge.Loader.dll" "$RUNTIME/libtfloader.so" "$RUNTIME/TizenForge.Loader.deps.json" "$RUNTIME/TizenForge.Loader.runtimeconfig.json" "$RUNTIME/res/app/libtizenforge_root_service.so" 2>/dev/null
+for d in "$RUNTIME" "$RUNTIME/res" "$RUNTIME/res/app" "$VIEW" "$VIEW/res" "$VIEW/res/app"; do
+  /bin/chsmack -a _ "$d" 2>/dev/null || /usr/bin/chsmack -a _ "$d" 2>/dev/null
+done
+for f in $FILES; do
+  /bin/chsmack -a _ "$RUNTIME/$f" 2>/dev/null || /usr/bin/chsmack -a _ "$RUNTIME/$f" 2>/dev/null
+done
+for f in $FILES; do
+  /bin/mount --bind "$RUNTIME/$f" "$RUNTIME/$f" 2>> "$DIR/service.log" || exit 1
+done
+for f in $FILES; do
+  /bin/mount -o remount,ro,bind "$RUNTIME/$f" "$RUNTIME/$f" 2>> "$DIR/service.log" || exit 1
+done
+for f in $FILES; do
+  /bin/touch "$VIEW/$f" 2>/dev/null || exit 1
+  /bin/mount --bind "$RUNTIME/$f" "$VIEW/$f" 2>> "$DIR/service.log" || exit 1
+done
+for f in $FILES; do
+  /bin/mount -o remount,ro,bind "$VIEW/$f" "$VIEW/$f" 2>> "$DIR/service.log" || exit 1
+done
+for f in $FILES; do
+  /bin/mount --bind "$VIEW/$f" "$VIEW/$f" 2>> "$DIR/service.log" || exit 1
+done
+works() {{ "$1" >/dev/null 2>&1; [ $? -eq 2 ]; }}
+works_loader() {{ [ -n "$LD" ] && [ -x "$LD" ] && [ -x "$1" ] && "$LD" "$1" >/dev/null 2>&1; [ $? -eq 2 ]; }}
+LD=
+if [ -x /lib/ld-linux.so.3 ]; then LD=/lib/ld-linux.so.3
+elif [ -x /lib/ld-linux-armhf.so.3 ]; then LD=/lib/ld-linux-armhf.so.3
 fi
+CLR=
+for base in /usr/share/dotnet/shared/Microsoft.NETCore.App /usr/share/dotnet.tizen/netcoreapp /usr/share/dotnet.tizen; do
+  for entry in "$base"/*; do
+    [ -f "$entry/libcoreclr.so" ] && CLR=$entry
+  done
+done
+if works "$VIEW/tfdotnet"; then HOST="$VIEW/tfdotnet"; MODE=direct
+elif works_loader "$VIEW/tfdotnet"; then HOST="$VIEW/tfdotnet"; MODE=loaderhost
+elif works "$RUNTIME/tfdotnet"; then HOST="$RUNTIME/tfdotnet"; MODE=direct
+elif works_loader "$RUNTIME/tfdotnet"; then HOST="$RUNTIME/tfdotnet"; MODE=loaderhost
+elif [ -x /usr/share/dotnet.tizen/netcoreapp/corerun ]; then HOST=/usr/share/dotnet.tizen/netcoreapp/corerun; MODE=direct
+elif [ -x /usr/bin/dotnet-inhouse ] && [ -n "$CLR" ]; then HOST=/usr/bin/dotnet-inhouse; MODE=inhouse
+elif [ -x /lib/ld-linux.so.3 ] && [ -x /usr/bin/dotnet ] && [ -n "$CLR" ]; then HOST=/lib/ld-linux.so.3; MODE=loader
+elif [ -x /lib/ld-linux-armhf.so.3 ] && [ -x /usr/bin/dotnet ] && [ -n "$CLR" ]; then HOST=/lib/ld-linux-armhf.so.3; MODE=loader
+elif [ -x /usr/bin/dotnet ]; then HOST=/usr/bin/dotnet; MODE=direct
+else echo "no .NET host" >> "$DIR/service.log"; exit 1
+fi
+echo "host=$HOST mode=$MODE" >> "$DIR/service.log"
 /bin/rm -f /run/tizenforge-reconcile.done 2>/dev/null
 printf 'expected\n' > /run/tizenforge-reconcile.expected 2>/dev/null
 while true; do
-  cd "$DIR" || exit 0
-  if [ "$MODE" = inhouse ] && [ -n "$CLR" ]; then
-    "$HOST" --clr-path "$CLR" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$DIR" --data-dir "$DIR/data" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  cd "$VIEW" || exit 0
+  if [ "$MODE" = inhouse ]; then
+    "$HOST" --clr-path "$CLR" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$VIEW" --data-dir "$DATA" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  elif [ "$MODE" = loader ]; then
+    "$HOST" /usr/bin/dotnet --clr-path "$CLR" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$VIEW" --data-dir "$DATA" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+  elif [ "$MODE" = loaderhost ]; then
+    "$LD" "$HOST" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$VIEW" --data-dir "$DATA" -- "$SOCKET" >> "$DIR/service.log" 2>&1
   else
-    "$HOST" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$DIR" --data-dir "$DIR/data" -- "$SOCKET" >> "$DIR/service.log" 2>&1
+    "$HOST" TizenForge.Loader.dll --library libtizenforge_root_service.so --base-dir "$VIEW" --data-dir "$DATA" -- "$SOCKET" >> "$DIR/service.log" 2>&1
   fi
   /bin/sleep 2
 done
@@ -563,7 +638,7 @@ pub fn install_script(paths: &Paths) -> String {
     let tool_pattern =
         format!("{HOOK_MARKER}|{VETRO_UPDATE_MARKER}|{VETRO_PERSIST_MARKER}|{DISPATCHER_MARKER}");
     format!(
-        "if [ ! -f {package}/bin/TizenForge.Loader.dll ] || [ ! -f {package}/res/app/libtizenforge_root_service.so ]; then exit 3; fi\n\
+        "if [ ! -f {package}/bin/TizenForge.Loader.dll ] || [ ! -f {package}/bin/tfdotnet ] || [ ! -f {package}/res/app/libtizenforge_root_service.so ]; then exit 3; fi\n\
          is_vendor() {{\n\
            [ -s \"$1\" ] || return 1\n\
            ! grep -Eq '{tool_pattern}' \"$1\" 2>/dev/null || return 1\n\
@@ -1020,6 +1095,7 @@ mod tests {
             b"loader",
         )
         .unwrap();
+        fs::write(paths.package_root.join("bin/tfdotnet"), b"host").unwrap();
         fs::write(
             paths
                 .package_root
@@ -1053,9 +1129,54 @@ mod tests {
         assert!(supervisor.contains("TizenForge.Loader.dll"));
         assert!(supervisor.contains("--library libtizenforge_root_service.so"));
         assert!(supervisor.contains("/bin/cp -f"));
+        assert!(supervisor.contains("$PACKAGE/bin/tfdotnet"));
+        assert!(supervisor.contains("tizenforge-root-view"));
+        assert!(supervisor.contains("RUNTIME=\"$DIR/runtime\""));
+        assert!(supervisor.contains("FILES=\"tfdotnet libtfloader.so TizenForge.Loader.dll TizenForge.Loader.deps.json TizenForge.Loader.runtimeconfig.json res/app/libtizenforge_root_service.so\""));
+        assert!(supervisor.contains("/bin/chsmack -a _ \"$RUNTIME/$f\""));
+        assert!(supervisor.contains("/bin/mount --bind \"$RUNTIME/$f\" \"$RUNTIME/$f\""));
+        assert!(
+            supervisor.contains("/bin/mount -o remount,ro,bind \"$RUNTIME/$f\" \"$RUNTIME/$f\"")
+        );
+        assert!(supervisor.contains("/bin/mount --bind \"$RUNTIME/$f\" \"$VIEW/$f\""));
+        assert!(supervisor.contains("/bin/mount -o remount,ro,bind \"$VIEW/$f\" \"$VIEW/$f\""));
+        assert!(supervisor.contains("/bin/mount --bind \"$VIEW/$f\" \"$VIEW/$f\""));
+        assert!(!supervisor.contains("/bin/mount --bind \"$RUNTIME\" \"$VIEW\""));
+        assert!(supervisor.contains("TizenForge.Loader.deps.json"));
+        assert!(supervisor.contains("TizenForge.Loader.runtimeconfig.json"));
+        assert!(supervisor.contains("works() { \"$1\" >/dev/null 2>&1; [ $? -eq 2 ]; }"));
+        assert!(supervisor.contains("works_loader() { [ -n \"$LD\" ]"));
+        assert!(supervisor.contains("if works \"$VIEW/tfdotnet\""));
+        assert!(supervisor.contains("elif works_loader \"$VIEW/tfdotnet\""));
+        assert!(supervisor.contains("elif works \"$RUNTIME/tfdotnet\""));
+        assert!(supervisor.contains("elif works_loader \"$RUNTIME/tfdotnet\""));
+        assert!(supervisor.contains("HOST=\"$VIEW/tfdotnet\"; MODE=loaderhost"));
+        assert!(supervisor.contains("\"$LD\" \"$HOST\" TizenForge.Loader.dll"));
+        assert!(supervisor.contains("LOCK=\"$RUNDIR/tizenforge-root-supervisor.lock\""));
+        assert!(supervisor.contains("TIZENFORGE_ROOT_SUPERVISOR"));
+        assert!(supervisor.contains("trap '/bin/rm -rf \"$LOCK\" 2>/dev/null' EXIT"));
         assert!(supervisor.contains("/usr/share/dotnet.tizen/netcoreapp/corerun"));
         assert!(supervisor.contains("/usr/bin/dotnet-inhouse"));
         assert!(supervisor.contains("/usr/bin/dotnet"));
+        assert!(supervisor.contains("\"$HOST\" TizenForge.Loader.dll"));
+        assert!(supervisor.contains("--base-dir \"$VIEW\""));
+        assert!(supervisor.contains("--data-dir \"$DATA\""));
+        drop(temp);
+    }
+
+    #[test]
+    fn the_supervisor_script_is_valid_bash() {
+        if !Path::new("/bin/bash").is_file() {
+            return;
+        }
+        let (temp, paths) = test_paths();
+        let status = std::process::Command::new("/bin/bash")
+            .arg("-n")
+            .arg("-c")
+            .arg(render_supervisor(&paths))
+            .status()
+            .unwrap();
+        assert!(status.success());
         drop(temp);
     }
 
