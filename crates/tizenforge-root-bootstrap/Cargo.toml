@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 libc.workspace = true
+sha2 = "0.10"
 tizenforge-root-core.workspace = true
 tizenforge-sdb.workspace = true
 tizenforge-sdb-loopback.workspace = true

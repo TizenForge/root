@@ -1,5 +1,6 @@
 //! Bootstrap methods and the boot hook of TizenForge Root.
 
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -33,11 +34,17 @@ pub const VETRO_PERSIST_MARKER: &str = "VETRO_PERSIST_ROOT_HOOK";
 pub const VENDOR_BACKUP_PATH: &str = "/opt/etc/parseinfo.sh.vendor";
 /// The log of the hook files that the dispatcher starts.
 pub const HOOKS_LOG: &str = "/tmp/root-hooks.log";
+/// The known vendor script hash shared with the Vetro hook writers.
+pub const KNOWN_VENDOR_SHA: &str =
+    "c6369e7dec69408e176daa252d436acf6f8e265f560504d8bd831c8023c71d61";
+/// The hash of the minimal vendor fallback hook in `tizenforge-root-core`.
+pub const TF_FALLBACK_SHA: &str =
+    "ac84f1b2ecfa5ddefa20b364fd4c6c4407ab202df7cf11db17ebcd43c04c4b8d";
 /// The marker that the boot hook writes before it starts the root service.
 pub const RECONCILE_EXPECTED: &str = "/run/tizenforge-reconcile.expected";
 /// The done marker that the root service writes after the boot reconcile pass.
 pub const RECONCILE_DONE: &str = "/run/tizenforge-reconcile.done";
-/// The default directory that the hook fills with the service payload.
+/// The default directory that the hook fills with the service assets.
 pub const ROOT_DIR: &str = "/opt/etc/tizenforge-root";
 /// The default hook path.
 pub const HOOK_PATH: &str = "/opt/etc/parseinfo.sh";
@@ -67,7 +74,7 @@ pub struct Paths {
     pub vendor_backup_path: PathBuf,
     /// The log of the started hook files.
     pub hooks_log: PathBuf,
-    /// The directory that the hook fills with the service payload.
+    /// The directory that the hook fills with the service assets.
     pub root_dir: PathBuf,
     /// The legacy vendor backup in the app data folder.
     pub backup_path: PathBuf,
@@ -233,9 +240,36 @@ fn is_dispatcher(text: &str) -> bool {
     text.contains(DISPATCHER_MARKER)
 }
 
-fn is_vendor_content(data: &[u8]) -> bool {
+fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn line_count(text: &str) -> usize {
+    let text = text.trim_end_matches(['\n', '\r']);
+    if text.is_empty() {
+        0
+    } else {
+        text.bytes().filter(|&byte| byte == b'\n').count() + 1
+    }
+}
+
+/// True for the known vendor `parseinfo.sh` and the small vendor scripts that write `/proc/target_version`.
+pub fn is_vendor_content(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data);
-    !text.trim().is_empty() && !is_tool_hook(&text)
+    if text.trim().is_empty() || is_tool_hook(&text) {
+        return false;
+    }
+    let sha = sha256_hex(data);
+    if sha == KNOWN_VENDOR_SHA || sha == TF_FALLBACK_SHA {
+        return true;
+    }
+    data.len() <= 4096
+        && text.starts_with("#!/bin/bash")
+        && text.contains("/proc/target_version")
+        && line_count(&text) <= 8
 }
 
 fn awk_string(text: &str) -> String {
@@ -438,6 +472,15 @@ pub fn install_hook_root(paths: &Paths) -> Result<(), String> {
             ));
         }
     };
+    if let Some(data) = &current {
+        let text = String::from_utf8_lossy(data);
+        if !is_tool_hook(&text) && !is_vendor_content(data) {
+            return Err(format!(
+                "unknown parseinfo.sh at {}; no change",
+                paths.hook_path.display()
+            ));
+        }
+    }
     save_canonical_vendor(paths)?;
     ensure_hook_dir(paths)?;
     if let Some(data) = &current {
@@ -521,17 +564,31 @@ pub fn install_script(paths: &Paths) -> String {
         format!("{HOOK_MARKER}|{VETRO_UPDATE_MARKER}|{VETRO_PERSIST_MARKER}|{DISPATCHER_MARKER}");
     format!(
         "if [ ! -f {package}/bin/TizenForge.Loader.dll ] || [ ! -f {package}/res/app/libtizenforge_root_service.so ]; then exit 3; fi\n\
+         is_vendor() {{\n\
+           [ -s \"$1\" ] || return 1\n\
+           ! grep -Eq '{tool_pattern}' \"$1\" 2>/dev/null || return 1\n\
+           S=$(sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1)\n\
+           if [ \"$S\" = '{KNOWN_VENDOR_SHA}' ] || [ \"$S\" = '{TF_FALLBACK_SHA}' ]; then return 0; fi\n\
+           [ \"$(wc -c < \"$1\" 2>/dev/null)\" -le 4096 ] || return 1\n\
+           [ \"$(head -1 \"$1\")\" = '#!/bin/bash' ] || return 1\n\
+           grep -q /proc/target_version \"$1\" || return 1\n\
+           [ \"$(wc -l < \"$1\" 2>/dev/null)\" -le 8 ]\n\
+         }}\n\
+         if [ -f {hook} ] && ! grep -Eq '{tool_pattern}' {hook} 2>/dev/null && ! is_vendor {hook}; then\n\
+           echo 'unknown parseinfo.sh; no change' >&2\n\
+           exit 4\n\
+         fi\n\
          /bin/mkdir -p {data_dir} || exit 1\n\
          /bin/mkdir -p {dir} && /bin/chmod 0755 {dir} || exit 1\n\
          CUR={dir}/.tf-current.tmp; /bin/rm -f \"$CUR\"\n\
          [ -f {hook} ] && /bin/cp -f {hook} \"$CUR\" 2>/dev/null\n\
          if [ ! -f {vendor_backup} ]; then\n\
-           if [ -f \"$CUR\" ] && ! grep -Eq '{tool_pattern}' \"$CUR\"; then\n\
+           if [ -f \"$CUR\" ] && is_vendor \"$CUR\"; then\n\
              /bin/cp -f \"$CUR\" {vendor_backup}.tmp && /bin/chmod 0644 {vendor_backup}.tmp && /bin/mv -f {vendor_backup}.tmp {vendor_backup} || exit 1\n\
              if [ ! -f {app_backup} ]; then /bin/cp -f {vendor_backup} {app_backup}.tmp && /bin/chmod 0644 {app_backup}.tmp && /bin/mv -f {app_backup}.tmp {app_backup} || exit 1; fi\n\
            else\n\
              for C in {legacy_list}; do\n\
-               if [ ! -f {vendor_backup} ] && [ -f \"$C\" ] && ! grep -Eq '{tool_pattern}' \"$C\"; then\n\
+               if [ ! -f {vendor_backup} ] && [ -f \"$C\" ] && is_vendor \"$C\"; then\n\
                  /bin/cp -f \"$C\" {vendor_backup}.tmp && /bin/chmod 0644 {vendor_backup}.tmp && /bin/mv -f {vendor_backup}.tmp {vendor_backup} || exit 1\n\
                  if [ ! -f {app_backup} ]; then /bin/cp -f {vendor_backup} {app_backup}.tmp && /bin/chmod 0644 {app_backup}.tmp && /bin/mv -f {app_backup}.tmp {app_backup} || exit 1; fi\n\
                fi\n\
@@ -752,6 +809,8 @@ fn migrate_hooks_owner(paths: &Paths, current: &str) -> Result<(), String> {
 ///
 /// If the hook directory is usable from the owner context, it writes the shared dispatcher and the TizenForge hook
 /// file. Otherwise it keeps the single-file AWK hook. A different tool's single-file hook is never overwritten.
+/// On the initial `sdb-sync-race` root path the owner has no read permission on `parseinfo.sh`, only the write
+/// primitive, so `current` is `None` and the single-file hook is the only layout that needs no new directory.
 pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
     let current = match fs::read_to_string(&paths.hook_path) {
         Ok(text) => Some(text),
@@ -763,6 +822,15 @@ pub fn try_sdb_race(paths: &Paths) -> Result<RaceReport, String> {
         }
         Err(_) => None,
     };
+    if let Some(text) = &current
+        && !is_tool_hook(text)
+        && !is_vendor_content(text.as_bytes())
+    {
+        return Err(format!(
+            "unknown parseinfo.sh at {}; no change",
+            paths.hook_path.display()
+        ));
+    }
     let dir_usable = hook_dir_usable(paths);
     if !dir_usable
         && let Some(text) = &current
@@ -915,6 +983,8 @@ pub fn run_bootstrap(
 mod tests {
     use super::*;
 
+    const VENDOR: &str = "#!/bin/bash\necho '__REPO__' > /proc/target_version\n";
+
     struct Temp(PathBuf);
     impl Drop for Temp {
         fn drop(&mut self) {
@@ -939,7 +1009,7 @@ mod tests {
         let etc = base.join("etc");
         fs::create_dir_all(&etc).unwrap();
         fs::create_dir_all(base.join("tmp")).unwrap();
-        fs::write(etc.join("parseinfo.sh"), b"#!/bin/bash\necho vendor\n").unwrap();
+        fs::write(etc.join("parseinfo.sh"), VENDOR.as_bytes()).unwrap();
         let paths = Paths::in_root(&base, package, data);
         (Temp(base), paths)
     }
@@ -995,6 +1065,28 @@ mod tests {
     }
 
     #[test]
+    fn the_dispatcher_bytes_match_the_vetro_writer() {
+        let expected = r#"#!/usr/bin/awk -f
+# ROOT-HOOK-DISPATCHER-v1
+BEGIN {
+  repo = ""; model = "";
+  while ((getline l < "/etc/prd_info.ini") > 0) {
+    if (l ~ /^Build=/) { split(l, a, "="); v = a[2]; sub(/;.*/, "", v); repo = v }
+    if (l ~ /^Model=/) { split(l, a, "="); v = a[2]; sub(/;.*/, "", v); model = v }
+  }
+  close("/etc/prd_info.ini");
+  if (repo != "" && model != "") {
+    printf "__%s__%s\n", repo, model > "/proc/target_version";
+    close("/proc/target_version");
+  }
+  system("H='/opt/etc/root-hooks.d'; L='/tmp/root-hooks.log'; for h in \"$H\"/*.sh; do [ -f \"$h\" ] || continue; IFS= read -r f < \"$h\"; case \"$f\" in *awk*) /usr/bin/awk -f \"$h\" >> \"$L\" 2>&1 & ;; *) /bin/sh < \"$h\" >> \"$L\" 2>&1 & ;; esac; done");
+  exit 0
+}
+"#;
+        assert_eq!(render_dispatcher(&Paths::default_tv()), expected);
+    }
+
+    #[test]
     fn the_root_hook_writes_the_dispatcher_and_hook_file_and_restores_the_vendor_script() {
         let (temp, paths) = test_paths();
         install_hook_root(&paths).unwrap();
@@ -1009,17 +1101,11 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
-        assert_eq!(
-            fs::read_to_string(&paths.backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        assert_eq!(fs::read_to_string(&paths.backup_path).unwrap(), VENDOR);
         restore_hook_root(&paths).unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.hook_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        assert_eq!(fs::read_to_string(&paths.hook_path).unwrap(), VENDOR);
         assert!(!paths.tizenforge_hook_path().exists());
         assert!(!hook_present(&paths));
         drop(temp);
@@ -1058,7 +1144,7 @@ mod tests {
         let (temp, paths) = test_paths();
         let old_hook = format!("#!/usr/bin/awk -f\n# {HOOK_MARKER}\nold hook\n");
         fs::write(&paths.hook_path, &old_hook).unwrap();
-        fs::write(&paths.backup_path, b"#!/bin/bash\necho vendor\n").unwrap();
+        fs::write(&paths.backup_path, VENDOR.as_bytes()).unwrap();
         install_hook_root(&paths).unwrap();
         assert_eq!(
             fs::read_to_string(paths.previous_hook_path()).unwrap(),
@@ -1066,7 +1152,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
         assert!(is_dispatcher(
             &fs::read_to_string(&paths.hook_path).unwrap()
@@ -1085,7 +1171,7 @@ mod tests {
         fs::write(&paths.hook_path, &vetro).unwrap();
         fs::write(
             paths.hook_path.with_file_name("parseinfo.sh.vetro-orig"),
-            b"#!/bin/bash\necho vendor\n",
+            VENDOR.as_bytes(),
         )
         .unwrap();
         install_hook_root(&paths).unwrap();
@@ -1095,7 +1181,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
         assert!(is_dispatcher(
             &fs::read_to_string(&paths.hook_path).unwrap()
@@ -1119,7 +1205,7 @@ mod tests {
         fs::write(&paths.hook_path, &vetro).unwrap();
         fs::write(
             paths.hook_path.with_file_name("parseinfo.sh.physmap-orig"),
-            b"#!/bin/bash\necho vendor\n",
+            VENDOR.as_bytes(),
         )
         .unwrap();
         install_hook_root(&paths).unwrap();
@@ -1129,7 +1215,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
         drop(temp);
     }
@@ -1153,12 +1239,9 @@ mod tests {
         ));
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
-        assert_eq!(
-            fs::read_to_string(&paths.backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        assert_eq!(fs::read_to_string(&paths.backup_path).unwrap(), VENDOR);
         assert!(hook_installed(&paths));
         drop(temp);
     }
@@ -1174,7 +1257,7 @@ mod tests {
         fs::write(&paths.hook_path, &vetro).unwrap();
         fs::write(
             paths.hook_path.with_file_name("parseinfo.sh.vetro-orig"),
-            b"#!/bin/bash\necho vendor\n",
+            VENDOR.as_bytes(),
         )
         .unwrap();
         let status = std::process::Command::new("/bin/sh")
@@ -1189,7 +1272,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
         assert!(hook_current(&paths));
         drop(temp);
@@ -1231,10 +1314,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        assert_eq!(
-            fs::read_to_string(&paths.hook_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        assert_eq!(fs::read_to_string(&paths.hook_path).unwrap(), VENDOR);
         assert!(!paths.tizenforge_hook_path().exists());
         drop(temp);
     }
@@ -1308,10 +1388,7 @@ mod tests {
     fn the_root_install_skips_when_the_package_is_missing() {
         let (temp, paths) = test_paths();
         assert!(!install_hook_if_present(&paths).unwrap());
-        assert_eq!(
-            fs::read_to_string(&paths.hook_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        assert_eq!(fs::read_to_string(&paths.hook_path).unwrap(), VENDOR);
         drop(temp);
     }
 
@@ -1329,15 +1406,12 @@ mod tests {
     #[test]
     fn the_backup_keeps_the_first_vendor_script() {
         let (temp, paths) = test_paths();
-        save_backup(&paths, b"#!/bin/bash\necho vendor\n").unwrap();
-        save_backup(&paths, b"#!/bin/bash\necho other\n").unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
-        );
+        save_backup(&paths, VENDOR.as_bytes()).unwrap();
+        save_backup(&paths, b"#!/bin/bash\necho other > /proc/target_version\n").unwrap();
+        assert_eq!(fs::read_to_string(&paths.backup_path).unwrap(), VENDOR);
         assert_eq!(
             fs::read_to_string(&paths.vendor_backup_path).unwrap(),
-            "#!/bin/bash\necho vendor\n"
+            VENDOR
         );
         fs::remove_file(&paths.backup_path).unwrap();
         fs::remove_file(&paths.vendor_backup_path).unwrap();
@@ -1356,6 +1430,43 @@ mod tests {
         assert!(hook_current(&paths));
         assert!(hook_installed(&paths));
         assert!(hook_present(&paths));
+        drop(temp);
+    }
+
+    #[test]
+    fn an_unknown_parseinfo_is_refused_without_side_effects() {
+        if !Path::new("/usr/bin/base64").is_file() || !Path::new("/bin/sh").is_file() {
+            return;
+        }
+        let (temp, paths) = test_paths();
+        add_package_files(&paths);
+        let unknown = "#!/bin/bash\necho custom\n";
+        fs::write(&paths.hook_path, unknown).unwrap();
+        let error = install_hook_root(&paths).unwrap_err();
+        assert!(error.contains("unknown parseinfo.sh"), "{error}");
+        assert_eq!(fs::read_to_string(&paths.hook_path).unwrap(), unknown);
+        assert!(!paths.hook_dir.exists());
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(install_script(&paths))
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(fs::read_to_string(&paths.hook_path).unwrap(), unknown);
+        assert!(!paths.hook_dir.exists());
+        drop(temp);
+    }
+
+    #[test]
+    fn the_fallback_vendor_hook_is_accepted_as_vendor() {
+        let (temp, paths) = test_paths();
+        fs::write(&paths.hook_path, tizenforge_root_core::vendor::HOOK).unwrap();
+        install_hook_root(&paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.vendor_backup_path).unwrap(),
+            tizenforge_root_core::vendor::HOOK
+        );
+        assert!(hook_current(&paths));
         drop(temp);
     }
 }
