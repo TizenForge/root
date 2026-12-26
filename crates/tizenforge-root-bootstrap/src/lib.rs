@@ -207,8 +207,8 @@ fi
 echo $$ > "$LOCK/pid" 2>/dev/null
 trap '/bin/rm -rf "$LOCK" 2>/dev/null' EXIT
 for f in $FILES; do
-  /bin/umount "$VIEW/$f" 2>/dev/null
-  /bin/umount "$RUNTIME/$f" 2>/dev/null
+  while /bin/umount "$VIEW/$f" 2>/dev/null; do :; done
+  while /bin/umount "$RUNTIME/$f" 2>/dev/null; do :; done
 done
 /bin/umount "$VIEW" 2>/dev/null
 /bin/umount "$RUNTIME" 2>/dev/null
@@ -261,7 +261,7 @@ for f in $FILES; do
   /bin/mount --bind "$VIEW/$f" "$VIEW/$f" 2>> "$DIR/service.log" || exit 1
 done
 works() {{ "$1" >/dev/null 2>&1; [ $? -eq 2 ]; }}
-works_loader() {{ [ -n "$LD" ] && [ -x "$LD" ] && [ -x "$1" ] && "$LD" "$1" >/dev/null 2>&1; [ $? -eq 2 ]; }}
+works_loader() {{ [ -n "$LD" ] && [ -x "$LD" ] && [ -f "$1" ] && "$LD" "$1" >/dev/null 2>&1; [ $? -eq 2 ]; }}
 LD=
 if [ -x /lib/ld-linux.so.3 ]; then LD=/lib/ld-linux.so.3
 elif [ -x /lib/ld-linux-armhf.so.3 ]; then LD=/lib/ld-linux-armhf.so.3
@@ -1134,6 +1134,8 @@ mod tests {
         assert!(supervisor.contains("RUNTIME=\"$DIR/runtime\""));
         assert!(supervisor.contains("FILES=\"tfdotnet libtfloader.so TizenForge.Loader.dll TizenForge.Loader.deps.json TizenForge.Loader.runtimeconfig.json res/app/libtizenforge_root_service.so\""));
         assert!(supervisor.contains("/bin/chsmack -a _ \"$RUNTIME/$f\""));
+        assert!(supervisor.contains("while /bin/umount \"$VIEW/$f\" 2>/dev/null; do :; done"));
+        assert!(supervisor.contains("while /bin/umount \"$RUNTIME/$f\" 2>/dev/null; do :; done"));
         assert!(supervisor.contains("/bin/mount --bind \"$RUNTIME/$f\" \"$RUNTIME/$f\""));
         assert!(
             supervisor.contains("/bin/mount -o remount,ro,bind \"$RUNTIME/$f\" \"$RUNTIME/$f\"")
@@ -1145,7 +1147,10 @@ mod tests {
         assert!(supervisor.contains("TizenForge.Loader.deps.json"));
         assert!(supervisor.contains("TizenForge.Loader.runtimeconfig.json"));
         assert!(supervisor.contains("works() { \"$1\" >/dev/null 2>&1; [ $? -eq 2 ]; }"));
-        assert!(supervisor.contains("works_loader() { [ -n \"$LD\" ]"));
+        assert!(
+            supervisor
+                .contains("works_loader() { [ -n \"$LD\" ] && [ -x \"$LD\" ] && [ -f \"$1\" ]")
+        );
         assert!(supervisor.contains("if works \"$VIEW/tfdotnet\""));
         assert!(supervisor.contains("elif works_loader \"$VIEW/tfdotnet\""));
         assert!(supervisor.contains("elif works \"$RUNTIME/tfdotnet\""));

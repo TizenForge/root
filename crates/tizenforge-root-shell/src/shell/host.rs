@@ -74,22 +74,26 @@ impl DotnetHost {
         let view_host = view_dir().join(VIEW_HOST);
         if is_executable(&view_host) {
             executables.push(HostExecutable::View(view_host.clone()));
-            if let Some(loader) = dynamic_loader.clone() {
-                executables.push(HostExecutable::ViewLoader {
-                    loader,
-                    host: view_host.clone(),
-                });
-            }
+        }
+        if view_host.is_file()
+            && let Some(loader) = dynamic_loader.clone()
+        {
+            executables.push(HostExecutable::ViewLoader {
+                loader,
+                host: view_host.clone(),
+            });
         }
         let package_host = package_root.join(PACKAGE_HOST);
         if is_executable(&package_host) {
             executables.push(HostExecutable::Package(package_host.clone()));
-            if let Some(loader) = dynamic_loader.clone() {
-                executables.push(HostExecutable::PackageLoader {
-                    loader,
-                    host: package_host.clone(),
-                });
-            }
+        }
+        if package_host.is_file()
+            && let Some(loader) = dynamic_loader.clone()
+        {
+            executables.push(HostExecutable::PackageLoader {
+                loader,
+                host: package_host.clone(),
+            });
         }
         if is_executable(Path::new(CORERUN)) {
             executables.push(HostExecutable::RuntimeHost(PathBuf::from(CORERUN)));
@@ -142,9 +146,11 @@ impl DotnetHost {
             .iter()
             .map(|executable| match executable {
                 HostExecutable::View(path) => (path.clone(), vec![dll.clone()]),
-                HostExecutable::ViewLoader { loader, host } | HostExecutable::PackageLoader { loader, host } => {
-                    (loader.clone(), vec![host.to_string_lossy().into_owned(), dll.clone()])
-                }
+                HostExecutable::ViewLoader { loader, host }
+                | HostExecutable::PackageLoader { loader, host } => (
+                    loader.clone(),
+                    vec![host.to_string_lossy().into_owned(), dll.clone()],
+                ),
                 HostExecutable::Package(path) => (path.clone(), vec![dll.clone()]),
                 HostExecutable::RuntimeHost(path) => (path.clone(), vec![dll.clone()]),
                 HostExecutable::Inhouse(path) => (path.clone(), self.dotnet_arguments()),

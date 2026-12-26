@@ -39,7 +39,8 @@ writeable `/opt` paths does not apply. A lock directory next to the socket holds
 live supervisor. A second hook run exits before it changes any mount. The supervisor starts a
 host without arguments and accepts it when it exits with code 2, the usage exit code of
 `tfdotnet`. If direct exec of the dynamic host fails, it starts the host through
-`/lib/ld-linux.so.3` or `/lib/ld-linux-armhf.so.3` after the same probe. It selects
+`/lib/ld-linux.so.3` or `/lib/ld-linux-armhf.so.3` after the same probe. The supervisor sets
+mode `0755` on the runtime copy because a package can lose the executable bit. It selects
 `$VIEW/tfdotnet`, `$RUNTIME/tfdotnet` directly and through the loader, `corerun`,
 `/usr/bin/dotnet-inhouse`, a dynamic loader with `/usr/bin/dotnet`, or `/usr/bin/dotnet` directly.
 It starts the selected host with `TizenForge.Loader.dll`, the library
