@@ -10,13 +10,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use tizenforge_root_reconcile::{DEFAULT_SOCKET as RECONCILE_SOCKET, DONE_MARKER, EXPECTED_MARKER};
 
-/// The payload files that the boot hook needs.
-pub const REQUIRED_PAYLOAD_FILES: &[&str] = &["tfhost", "libtizenforge_root_service.so"];
+/// The asset files that the boot hook needs.
+pub const REQUIRED_ASSET_FILES: &[&str] = &["tfhost", "libtizenforge_root_service.so"];
 
-/// One payload file to install in the payload folder.
+/// One asset file to install in the asset folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PayloadFile {
-    /// The file name inside the payload folder.
+pub struct AssetFile {
+    /// The file name inside the asset folder.
     pub name: String,
     /// The file bytes.
     pub data: Vec<u8>,
@@ -24,10 +24,10 @@ pub struct PayloadFile {
     pub mode: u32,
 }
 
-impl PayloadFile {
-    /// Gives a payload file with mode `0755`.
-    pub fn new(name: impl Into<String>, data: impl Into<Vec<u8>>) -> PayloadFile {
-        PayloadFile {
+impl AssetFile {
+    /// Gives an asset file with mode `0755`.
+    pub fn new(name: impl Into<String>, data: impl Into<Vec<u8>>) -> AssetFile {
+        AssetFile {
             name: name.into(),
             data: data.into(),
             mode: 0o755,
@@ -35,21 +35,21 @@ impl PayloadFile {
     }
 
     /// Sets the file mode.
-    pub fn with_mode(mut self, mode: u32) -> PayloadFile {
+    pub fn with_mode(mut self, mode: u32) -> AssetFile {
         self.mode = mode;
         self
     }
 
-    /// Reads a local file into a payload file.
+    /// Reads a local file into an asset file.
     pub fn from_file(
         path: impl AsRef<Path>,
         name: impl Into<String>,
         mode: u32,
-    ) -> Result<PayloadFile, String> {
+    ) -> Result<AssetFile, String> {
         let path = path.as_ref();
         let data = std::fs::read(path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        Ok(PayloadFile {
+        Ok(AssetFile {
             name: name.into(),
             data,
             mode,
@@ -66,10 +66,10 @@ pub struct InstallReport {
     pub unit_state: String,
     /// The files in `$BASE/hooks`.
     pub hooks: Vec<String>,
-    /// The total payload bytes uploaded.
-    pub payload_written: u64,
-    /// The payload files skipped as unchanged.
-    pub payload_unchanged: usize,
+    /// The total asset bytes uploaded.
+    pub assets_written: u64,
+    /// The asset files skipped as unchanged.
+    pub assets_unchanged: usize,
     /// Whether the TFR1 root service became ready, when a wait was requested.
     pub service_ready: Option<bool>,
     /// Non-fatal warnings.
@@ -90,7 +90,7 @@ sp=$(awk '/^pid /{print $2; exit}' "$STATUS" 2>/dev/null)
 if [ -n "$sp" ]; then kill -9 "$sp" 2>/dev/null; fi
 i=0
 while [ $i -lt 8 ]; do
-  umount @PAYLOAD@ 2>/dev/null || break
+  umount @ASSET_DIR@ 2>/dev/null || break
   i=$((i+1))
 done
 kill -9 @PID@ 2>/dev/null
@@ -104,13 +104,13 @@ sp=$(awk '/^pid /{print $2; exit}' "$STATUS" 2>/dev/null)
 if [ -n "$sp" ]; then kill -9 "$sp" 2>/dev/null; fi
 i=0
 while [ $i -lt 8 ]; do
-  umount @PAYLOAD@ 2>/dev/null || break
+  umount @ASSET_DIR@ 2>/dev/null || break
   i=$((i+1))
 done
 rm -f @SOCKET@ @RECONCILE_SOCKET@ @EXPECTED@ @DONE@
 rm -f @STATUS@
 rm -f @HOOK@ @ROOTD@ @ROOTINJECT@ @WATCHDOG_PID@ @LOG@ @HEARTBEAT@
-rm -rf @PAYLOAD@
+rm -rf @ASSET_DIR@
 kill -9 @PID@ 2>/dev/null
 sleep 1
 rm -f /tmp/rootd.pid
@@ -131,7 +131,7 @@ echo timeout
 exit 1
 "##;
 
-fn validate_payload(files: &[PayloadFile]) -> Result<(), String> {
+fn validate_assets(files: &[AssetFile]) -> Result<(), String> {
     let mut names = std::collections::BTreeSet::new();
     for file in files {
         let name = file.name.as_str();
@@ -144,36 +144,36 @@ fn validate_payload(files: &[PayloadFile]) -> Result<(), String> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         {
-            return Err(format!("invalid payload file name: {name:?}"));
+            return Err(format!("invalid asset file name: {name:?}"));
         }
         if !names.insert(name) {
-            return Err(format!("duplicate payload file: {name}"));
+            return Err(format!("duplicate asset file: {name}"));
         }
     }
-    for required in REQUIRED_PAYLOAD_FILES {
+    for required in REQUIRED_ASSET_FILES {
         if !names.contains(required) {
-            return Err(format!("the payload is missing {required}"));
+            return Err(format!("the assets are missing {required}"));
         }
     }
     if let Some(file) = files.iter().find(|file| file.name == "tfhost")
         && file.mode & 0o111 == 0
     {
-        return Err("the payload tfhost must be executable".to_string());
+        return Err("the assets tfhost must be executable".to_string());
     }
     Ok(())
 }
 
-fn old_rootd_job(pid: u32, payload_dir: &str) -> String {
+fn old_rootd_job(pid: u32, asset_dir: &str) -> String {
     OLD_ROOTD_JOB_TEMPLATE
         .replace("@STATUS@", &shell_quote(ROOT_SERVICE_STATUS))
-        .replace("@PAYLOAD@", &shell_quote(payload_dir))
+        .replace("@ASSET_DIR@", &shell_quote(asset_dir))
         .replace("@PID@", &pid.to_string())
 }
 
 fn teardown_job(config: &Config, pid: u32) -> String {
     TEARDOWN_JOB_TEMPLATE
         .replace("@STATUS@", &shell_quote(ROOT_SERVICE_STATUS))
-        .replace("@PAYLOAD@", &shell_quote(&config.payload_dir))
+        .replace("@ASSET_DIR@", &shell_quote(&config.asset_dir))
         .replace("@SOCKET@", &shell_quote(ROOT_SERVICE_SOCKET))
         .replace("@RECONCILE_SOCKET@", &shell_quote(RECONCILE_SOCKET))
         .replace("@EXPECTED@", &shell_quote(EXPECTED_MARKER))
@@ -212,15 +212,12 @@ impl Tizen3 {
         Ok(job.code == 0 && job.output.contains("ready"))
     }
 
-    /// Installs the watchdog, `rootd`, the boot hook and the TFR1 payload.
+    /// Installs the watchdog, `rootd`, the boot hook and the TFR1 assets.
     ///
-    /// The payload must contain [`REQUIRED_PAYLOAD_FILES`]. Existing root-owned
+    /// The assets must contain [`REQUIRED_ASSET_FILES`]. Existing root-owned
     /// chain scripts are replaced through a root job when rootd is live.
-    pub fn install_root_chain(
-        &self,
-        payload_files: &[PayloadFile],
-    ) -> Result<InstallReport, String> {
-        validate_payload(payload_files)?;
+    pub fn install_root_chain(&self, asset_files: &[AssetFile]) -> Result<InstallReport, String> {
+        validate_assets(asset_files)?;
         let probe = self.probe()?;
         let identity_ok = probe
             .identity
@@ -265,7 +262,7 @@ impl Tizen3 {
         sleep(self.config.step_delay);
 
         if let Some(pid) = self.rootd_pid()? {
-            let script = old_rootd_job(pid, &self.config.payload_dir);
+            let script = old_rootd_job(pid, &self.config.asset_dir);
             let output = self.job_timeout(&script, Duration::from_secs(20))?;
             if !output.output.contains("killed") {
                 warnings.push("the old rootd did not confirm the kill".to_string());
@@ -282,17 +279,14 @@ impl Tizen3 {
             }
         }
 
-        self.shell_checked(&format!(
-            "mkdir -p {}",
-            shell_quote(&self.config.payload_dir)
-        ))?;
-        let mut payload_written = 0u64;
-        let mut payload_unchanged = 0usize;
-        for file in payload_files {
-            let path = format!("{}/{}", self.config.payload_dir, file.name);
+        self.shell_checked(&format!("mkdir -p {}", shell_quote(&self.config.asset_dir)))?;
+        let mut assets_written = 0u64;
+        let mut assets_unchanged = 0usize;
+        for file in asset_files {
+            let path = format!("{}/{}", self.config.asset_dir, file.name);
             match self.push_if_changed(&file.data, &path, Some(file.mode))? {
-                PushOutcome::Written(size) => payload_written += size,
-                PushOutcome::Unchanged => payload_unchanged += 1,
+                PushOutcome::Written(size) => assets_written += size,
+                PushOutcome::Unchanged => assets_unchanged += 1,
             }
         }
 
@@ -334,8 +328,8 @@ impl Tizen3 {
             rootd_pid,
             unit_state,
             hooks,
-            payload_written,
-            payload_unchanged,
+            assets_written,
+            assets_unchanged,
             service_ready,
             warnings,
         })
@@ -389,8 +383,8 @@ impl Tizen3 {
             .join(" ");
         let cleanup = format!(
             "umount {} 2>/dev/null || true; rm -f {list}; rm -rf {}; systemctl --user daemon-reload 2>/dev/null || true",
-            shell_quote(&self.config.payload_dir),
-            shell_quote(&self.config.payload_dir)
+            shell_quote(&self.config.asset_dir),
+            shell_quote(&self.config.asset_dir)
         );
         let cleaned = self.shell(&cleanup)?;
         if !cleaned.success() {
@@ -459,25 +453,25 @@ mod tests {
     use crate::scripts::tizenforge_hook;
 
     #[test]
-    fn required_payload_files_are_checked() {
-        let host = PayloadFile::new("tfhost", b"host".to_vec());
-        let library = PayloadFile::new("libtizenforge_root_service.so", b"lib".to_vec());
-        assert!(validate_payload(&[host.clone(), library.clone()]).is_ok());
-        assert!(validate_payload(std::slice::from_ref(&library)).is_err());
-        assert!(validate_payload(std::slice::from_ref(&host)).is_err());
-        let duplicate = validate_payload(&[host.clone(), library.clone(), host.clone()]);
+    fn required_asset_files_are_checked() {
+        let host = AssetFile::new("tfhost", b"host".to_vec());
+        let library = AssetFile::new("libtizenforge_root_service.so", b"lib".to_vec());
+        assert!(validate_assets(&[host.clone(), library.clone()]).is_ok());
+        assert!(validate_assets(std::slice::from_ref(&library)).is_err());
+        assert!(validate_assets(std::slice::from_ref(&host)).is_err());
+        let duplicate = validate_assets(&[host.clone(), library.clone(), host.clone()]);
         assert!(duplicate.unwrap_err().contains("duplicate"));
-        let bad_name = PayloadFile::new("../escape", b"x".to_vec());
-        assert!(validate_payload(&[bad_name, host.clone(), library.clone()]).is_err());
-        let not_executable = PayloadFile::new("tfhost", b"host".to_vec()).with_mode(0o644);
-        assert!(validate_payload(&[not_executable, library]).is_err());
+        let bad_name = AssetFile::new("../escape", b"x".to_vec());
+        assert!(validate_assets(&[bad_name, host.clone(), library.clone()]).is_err());
+        let not_executable = AssetFile::new("tfhost", b"host".to_vec()).with_mode(0o644);
+        assert!(validate_assets(&[not_executable, library]).is_err());
     }
 
     #[test]
     fn teardown_job_removes_only_the_named_hook_and_unmounts() {
         let config = Config {
             base: "/opt/usr/home/owner".to_string(),
-            payload_dir: "/opt/usr/home/owner/tizenforge-root".to_string(),
+            asset_dir: "/opt/usr/home/owner/tizenforge-root".to_string(),
             ..Config::default()
         };
         let script = teardown_job(&config, 4242);

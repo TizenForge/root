@@ -4,23 +4,23 @@ use tizenforge_root_core::bootstrap::{archive_host_deps, archive_host_runtime_co
 pub(crate) use tizenforge_root_core::bootstrap::Runtime;
 
 const HOST_DLL: &[u8] = include_bytes!(concat!(
-    env!("TIZENFORGE_ROOT_PAYLOAD_DIR"),
+    env!("TIZENFORGE_ROOT_ASSETS_DIR"),
     "/TizenForge.Loader.dll"
 ));
 const ELF_LOADER: &[u8] = include_bytes!(concat!(
-    env!("TIZENFORGE_ROOT_PAYLOAD_DIR"),
+    env!("TIZENFORGE_ROOT_ASSETS_DIR"),
     "/libtfloader.so"
 ));
 const ARCHIVE_LIBRARY: &[u8] = include_bytes!(concat!(
-    env!("TIZENFORGE_ROOT_PAYLOAD_DIR"),
+    env!("TIZENFORGE_ROOT_ASSETS_DIR"),
     "/libtizenforge_root_archive.so"
 ));
 const AGENT_LIBRARY: &[u8] = include_bytes!(concat!(
-    env!("TIZENFORGE_ROOT_PAYLOAD_DIR"),
+    env!("TIZENFORGE_ROOT_ASSETS_DIR"),
     "/libtizenforge_root_agent.so"
 ));
 const SESSION_LIBRARY: &[u8] = include_bytes!(concat!(
-    env!("TIZENFORGE_ROOT_PAYLOAD_DIR"),
+    env!("TIZENFORGE_ROOT_ASSETS_DIR"),
     "/libtizenforge_root_session.so"
 ));
 
@@ -71,7 +71,7 @@ mod tests {
     }
 
     #[test]
-    fn the_payload_has_the_dotnet_host_and_rust_files() {
+    fn the_assets_have_the_dotnet_host_and_rust_files() {
         let net31 = files(Runtime::Net31).unwrap();
         assert!(is_arm_soft_float_elf(&net31[3].1));
         assert!(is_arm_soft_float_elf(&net31[4].1));

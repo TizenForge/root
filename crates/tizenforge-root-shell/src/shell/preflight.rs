@@ -1,4 +1,4 @@
-use crate::shell::payload::Runtime;
+use crate::shell::assets::Runtime;
 use crate::shell::{Error, Result, preflight_error};
 use std::fs;
 use std::path::{Path, PathBuf};

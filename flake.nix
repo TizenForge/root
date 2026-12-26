@@ -58,7 +58,7 @@
             tizen3 = true;
           };
           rootMetadata = session.metadata;
-          payload = pkgs.runCommand "tizenforge-root-payload" { passthru.metadata = rootMetadata; } ''
+          assets = pkgs.runCommand "tizenforge-root-assets" { passthru.metadata = rootMetadata; } ''
             mkdir -p $out
             install -Dm444 ${loaderPackages.host}/TizenForge.Loader.dll $out/TizenForge.Loader.dll
             install -Dm444 ${loaderPackages.loader}/libtfloader.so $out/libtfloader.so
@@ -76,7 +76,7 @@
                 id = "root";
                 name = "TizenForge Root";
                 inherit prefix;
-                env = { TIZENFORGE_ROOT_PAYLOAD_DIR = "${payload}"; };
+                env = { TIZENFORGE_ROOT_ASSETS_DIR = "${assets}"; };
               };
               bootstrap = loaderLib.nativeApp {
                 workspace = ./.;
@@ -85,7 +85,7 @@
                 id = "root";
                 name = "TizenForge Root";
                 inherit prefix;
-                env = { TIZENFORGE_ROOT_PAYLOAD_DIR = "${payload}"; };
+                env = { TIZENFORGE_ROOT_ASSETS_DIR = "${assets}"; };
               };
             in
             loaderLib.nativeApp {
@@ -143,14 +143,14 @@
           packages.${system} = {
             default = app;
             inherit (app) debug;
-            root-payload = payload;
+            root-assets = assets;
             root-service-tizen3 = rootServiceTizen3;
           };
           checks.${system} = app.checks;
           apps.${system} = app.apps;
           devShells.${system}.default = loader.devShells.${system}.default.overrideAttrs (old: {
             shellHook = (old.shellHook or "") + ''
-              export TIZENFORGE_ROOT_PAYLOAD_DIR="${payload}"
+              export TIZENFORGE_ROOT_ASSETS_DIR="${assets}"
             '';
           });
           formatter.${system} = loader.formatter.${system};

@@ -1,6 +1,6 @@
 use crate::shell::agent::{self, RootConnection};
+use crate::shell::assets::{self, Runtime};
 use crate::shell::crypto::random_bytes;
-use crate::shell::payload::{self, Runtime};
 use crate::shell::platform::{self, RootBackend};
 use crate::shell::preflight;
 use crate::shell::vddebug;
@@ -447,7 +447,7 @@ fn stage_archive(
         Some(path) => build_package_with_signer(launch, &load_or_generate_signer(path)?)?,
         None => build_package(launch)?,
     };
-    let mut staged: Vec<StagedFile> = payload::files(runtime)?
+    let mut staged: Vec<StagedFile> = assets::files(runtime)?
         .into_iter()
         .map(|(name, data, mode)| (name.to_string(), data, mode))
         .collect();
@@ -578,7 +578,7 @@ fn stage_vddebug(
     link: &str,
 ) -> Result<()> {
     let stage = format!("{STAGE}/{package}");
-    let mut staged: Vec<StagedFile> = payload::files(runtime)?
+    let mut staged: Vec<StagedFile> = assets::files(runtime)?
         .into_iter()
         .map(|(name, data, mode)| (name.to_string(), data, mode))
         .collect();

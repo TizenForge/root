@@ -11,15 +11,15 @@ const FILES: [&str; 5] = [
 ];
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=TIZENFORGE_ROOT_PAYLOAD_DIR");
+    println!("cargo:rerun-if-env-changed=TIZENFORGE_ROOT_ASSETS_DIR");
     println!("cargo:rerun-if-env-changed=DOCS_RS");
-    if let Some(dir) = env::var_os("TIZENFORGE_ROOT_PAYLOAD_DIR") {
+    if let Some(dir) = env::var_os("TIZENFORGE_ROOT_ASSETS_DIR") {
         let dir = PathBuf::from(dir);
         for file in FILES {
             let path = dir.join(file);
             if !path.is_file() {
                 panic!(
-                    "missing payload file {}; set TIZENFORGE_ROOT_PAYLOAD_DIR to a built root payload from `nix build .#root-payload --no-link --print-out-paths` or run inside `nix develop`",
+                    "missing asset file {}; set TIZENFORGE_ROOT_ASSETS_DIR to a built root assets from `nix build .#root-assets --no-link --print-out-paths` or run inside `nix develop`",
                     path.display()
                 );
             }
@@ -27,24 +27,24 @@ fn main() {
         }
         let dir = dir
             .to_str()
-            .expect("TIZENFORGE_ROOT_PAYLOAD_DIR is not UTF-8");
-        println!("cargo:rustc-env=TIZENFORGE_ROOT_PAYLOAD_DIR={dir}");
+            .expect("TIZENFORGE_ROOT_ASSETS_DIR is not UTF-8");
+        println!("cargo:rustc-env=TIZENFORGE_ROOT_ASSETS_DIR={dir}");
         return;
     }
     if env::var_os("DOCS_RS").is_some() {
         let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is not set"));
-        let dir = out.join("payload");
-        fs::create_dir_all(&dir).expect("create docs payload directory");
+        let dir = out.join("assets");
+        fs::create_dir_all(&dir).expect("create docs assets directory");
         for file in FILES {
-            fs::write(dir.join(file), b"").expect("write docs payload placeholder");
+            fs::write(dir.join(file), b"").expect("write docs assets placeholder");
         }
         println!(
-            "cargo:rustc-env=TIZENFORGE_ROOT_PAYLOAD_DIR={}",
+            "cargo:rustc-env=TIZENFORGE_ROOT_ASSETS_DIR={}",
             dir.display()
         );
         return;
     }
     panic!(
-        "TIZENFORGE_ROOT_PAYLOAD_DIR is not set; run inside `nix develop`, or set it to the output of `nix build .#root-payload --no-link --print-out-paths`"
+        "TIZENFORGE_ROOT_ASSETS_DIR is not set; run inside `nix develop`, or set it to the output of `nix build .#root-assets --no-link --print-out-paths`"
     );
 }

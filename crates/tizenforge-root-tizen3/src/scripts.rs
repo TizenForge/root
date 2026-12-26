@@ -26,7 +26,7 @@ impl Scripts {
             rootinject_sh: rootinject_script(&config.base),
             rootd_sh: rootd_script(&config.base),
             rootinject_service: rootinject_unit(&config.base),
-            hook: tizenforge_hook(&config.base, &config.payload_dir),
+            hook: tizenforge_hook(&config.base, &config.asset_dir),
         }
     }
 }
@@ -146,7 +146,7 @@ const HOOK_TEMPLATE: &str = r##"#!/bin/sh
 # @NOTICE@
 # rootd runs this hook through stdin as uid 0: sh < $BASE/hooks/@HOOK_NAME@
 BASE=@BASE@
-PAYLOAD=@PAYLOAD@
+ASSET_DIR=@ASSET_DIR@
 
 # Tell TizenForge Startup that a boot reconcile pass is expected, and remove a stale done marker.
 mkdir -p /run
@@ -155,23 +155,23 @@ rm -f @DONE@
 
 # UEP accepts unsigned code only from a read-only vdfs mount. Tizen 3 has a shared
 # mount namespace, so two mount commands are enough.
-if [ -d "$PAYLOAD" ]; then
-  mount --bind "$PAYLOAD" "$PAYLOAD" 2>/dev/null
-  mount -o remount,ro,bind "$PAYLOAD" 2>/dev/null
+if [ -d "$ASSET_DIR" ]; then
+  mount --bind "$ASSET_DIR" "$ASSET_DIR" 2>/dev/null
+  mount -o remount,ro,bind "$ASSET_DIR" 2>/dev/null
 fi
 
-# A shared-object-only host build can set TIZENFORGE_TFHOST or add $PAYLOAD/run-tfhost.
+# A shared-object-only host build can set TIZENFORGE_TFHOST or add $ASSET_DIR/run-tfhost.
 start_root_service() {
   if [ -n "$TIZENFORGE_TFHOST" ]; then
-    $TIZENFORGE_TFHOST --library $PAYLOAD/libtizenforge_root_service.so --base-dir $PAYLOAD --data-dir $BASE/tizenforge-root-data -- @SOCKET@
-  elif [ -x "$PAYLOAD/run-tfhost" ]; then
-    $PAYLOAD/run-tfhost --library $PAYLOAD/libtizenforge_root_service.so --base-dir $PAYLOAD --data-dir $BASE/tizenforge-root-data -- @SOCKET@
+    $TIZENFORGE_TFHOST --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR --data-dir $BASE/tizenforge-root-data -- @SOCKET@
+  elif [ -x "$ASSET_DIR/run-tfhost" ]; then
+    $ASSET_DIR/run-tfhost --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR --data-dir $BASE/tizenforge-root-data -- @SOCKET@
   else
-    $PAYLOAD/tfhost --library $PAYLOAD/libtizenforge_root_service.so --base-dir $PAYLOAD --data-dir $BASE/tizenforge-root-data -- @SOCKET@
+    $ASSET_DIR/tfhost --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR --data-dir $BASE/tizenforge-root-data -- @SOCKET@
   fi
 }
 
-if [ -d "$PAYLOAD" ]; then
+if [ -d "$ASSET_DIR" ]; then
   ( while true; do start_root_service; sleep 2; done ) &
 fi
 "##;
@@ -195,12 +195,12 @@ pub fn rootinject_unit(base: &str) -> String {
     UNIT_TEMPLATE.replace("@BASE@", base)
 }
 
-/// Generates the TizenForge boot hook with `base` and `payload_dir`.
-pub fn tizenforge_hook(base: &str, payload_dir: &str) -> String {
+/// Generates the TizenForge boot hook with `base` and `asset_dir`.
+pub fn tizenforge_hook(base: &str, asset_dir: &str) -> String {
     HOOK_TEMPLATE
         .replace("@NOTICE@", TIZEN3_ROOT_NOTICE)
         .replace("@BASE@", base)
-        .replace("@PAYLOAD@", payload_dir)
+        .replace("@ASSET_DIR@", asset_dir)
         .replace("@EXPECTED@", EXPECTED_MARKER)
         .replace("@DONE@", DONE_MARKER)
         .replace("@SOCKET@", ROOT_SERVICE_SOCKET)
@@ -210,7 +210,7 @@ pub fn tizenforge_hook(base: &str, payload_dir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DEFAULT_BASE, DEFAULT_HOOK_NAME, DEFAULT_PAYLOAD_DIR};
+    use crate::{DEFAULT_ASSET_DIR, DEFAULT_BASE, DEFAULT_HOOK_NAME};
 
     fn assert_posix(name: &str, script: &str) {
         assert!(
@@ -294,17 +294,17 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_mounts_the_payload_and_starts_tfhost() {
-        let hook = tizenforge_hook(DEFAULT_BASE, DEFAULT_PAYLOAD_DIR);
+    fn the_hook_mounts_the_assets_and_starts_tfhost() {
+        let hook = tizenforge_hook(DEFAULT_BASE, DEFAULT_ASSET_DIR);
         assert_posix("50-tizenforge.sh", &hook);
         assert!(hook.contains("BASE=/opt/usr/home/owner"));
-        assert!(hook.contains("PAYLOAD=/opt/usr/home/owner/tizenforge-root"));
+        assert!(hook.contains("ASSET_DIR=/opt/usr/home/owner/tizenforge-root"));
         assert!(hook.contains(EXPECTED_MARKER));
         assert!(hook.contains(DONE_MARKER));
-        assert!(hook.contains("mount --bind \"$PAYLOAD\" \"$PAYLOAD\""));
-        assert!(hook.contains("mount -o remount,ro,bind \"$PAYLOAD\""));
+        assert!(hook.contains("mount --bind \"$ASSET_DIR\" \"$ASSET_DIR\""));
+        assert!(hook.contains("mount -o remount,ro,bind \"$ASSET_DIR\""));
         assert!(hook.contains(
-            "$PAYLOAD/tfhost --library $PAYLOAD/libtizenforge_root_service.so --base-dir $PAYLOAD --data-dir $BASE/tizenforge-root-data -- /run/tizenforge-root.sock"
+            "$ASSET_DIR/tfhost --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR --data-dir $BASE/tizenforge-root-data -- /run/tizenforge-root.sock"
         ));
         assert!(hook.contains("TIZENFORGE_TFHOST"));
         assert!(hook.contains("run-tfhost"));
@@ -318,7 +318,7 @@ mod tests {
     fn scripts_use_the_custom_base() {
         let config = Config {
             base: "/tmp/t3-base".to_string(),
-            payload_dir: "/tmp/t3-base/payload".to_string(),
+            asset_dir: "/tmp/t3-base/assets".to_string(),
             ..Config::default()
         };
         let scripts = Scripts::from_config(&config);
@@ -329,13 +329,13 @@ mod tests {
                 .rootinject_service
                 .contains("/tmp/t3-base/rootinject.sh")
         );
-        assert!(scripts.hook.contains("PAYLOAD=/tmp/t3-base/payload"));
+        assert!(scripts.hook.contains("ASSET_DIR=/tmp/t3-base/assets"));
         assert!(
             scripts
                 .hook
                 .contains("--data-dir $BASE/tizenforge-root-data")
         );
         assert!(!scripts.rootinject_sh.contains("@BASE@"));
-        assert!(!scripts.hook.contains("@PAYLOAD@"));
+        assert!(!scripts.hook.contains("@ASSET_DIR@"));
     }
 }

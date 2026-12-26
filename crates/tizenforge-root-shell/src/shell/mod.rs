@@ -11,10 +11,10 @@
 //! `tizenforge-sdb-loopback` opens the loopback override and connection that the bootstrap needs.
 
 mod agent;
+mod assets;
 mod crypto;
 mod error;
 mod host;
-mod payload;
 mod platform;
 mod preflight;
 mod root;

@@ -1,8 +1,8 @@
 use crate::scripts::{rootd_script, rootinject_script, rootinject_unit, tizenforge_hook};
 use crate::test_support::{FAKE_ROOTD_PID, FakeTransport, fast_config};
 use crate::{
-    DEFAULT_BASE, DEFAULT_HOOK_NAME, DEFAULT_PAYLOAD_DIR, MAX_SHELL_COMMAND, PayloadFile,
-    PushOutcome, ROOT_SERVICE_SOCKET, ROOT_SERVICE_STATUS, Scripts,
+    AssetFile, DEFAULT_ASSET_DIR, DEFAULT_BASE, DEFAULT_HOOK_NAME, MAX_SHELL_COMMAND, PushOutcome,
+    ROOT_SERVICE_SOCKET, ROOT_SERVICE_STATUS, Scripts,
 };
 
 #[test]
@@ -121,16 +121,16 @@ fn install_and_teardown_the_root_chain_over_the_fake_transport() {
     let fake = FakeTransport::new();
     let config = fast_config();
     let client = fake.with_config(config.clone());
-    let payload = vec![
-        PayloadFile::new("tfhost", b"host".to_vec()),
-        PayloadFile::new("libtizenforge_root_service.so", b"lib".to_vec()).with_mode(0o644),
+    let assets = vec![
+        AssetFile::new("tfhost", b"host".to_vec()),
+        AssetFile::new("libtizenforge_root_service.so", b"lib".to_vec()).with_mode(0o644),
     ];
-    let report = client.install_root_chain(&payload).unwrap();
+    let report = client.install_root_chain(&assets).unwrap();
     assert_eq!(report.rootd_pid, FAKE_ROOTD_PID);
     assert_eq!(report.unit_state, "active");
     assert_eq!(report.hooks, vec![DEFAULT_HOOK_NAME.to_string()]);
-    assert_eq!(report.payload_written, 7);
-    assert_eq!(report.payload_unchanged, 0);
+    assert_eq!(report.assets_written, 7);
+    assert_eq!(report.assets_unchanged, 0);
     assert_eq!(report.service_ready, Some(true));
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 
@@ -150,19 +150,17 @@ fn install_and_teardown_the_root_chain_over_the_fake_transport() {
     );
     assert_eq!(
         files.get(&config.hook_path()).unwrap(),
-        tizenforge_hook(&config.base, &config.payload_dir).as_bytes()
+        tizenforge_hook(&config.base, &config.asset_dir).as_bytes()
     );
     assert_eq!(
-        files
-            .get(&format!("{}/tfhost", config.payload_dir))
-            .unwrap(),
+        files.get(&format!("{}/tfhost", config.asset_dir)).unwrap(),
         b"host"
     );
     assert_eq!(
         files
             .get(&format!(
                 "{}/libtizenforge_root_service.so",
-                config.payload_dir
+                config.asset_dir
             ))
             .unwrap(),
         b"lib"
@@ -198,9 +196,9 @@ fn install_and_teardown_the_root_chain_over_the_fake_transport() {
         files.get(&config.rootd_path()).unwrap().as_slice()
     );
 
-    let second = client.install_root_chain(&payload).unwrap();
-    assert_eq!(second.payload_written, 0);
-    assert_eq!(second.payload_unchanged, 2);
+    let second = client.install_root_chain(&assets).unwrap();
+    assert_eq!(second.assets_written, 0);
+    assert_eq!(second.assets_unchanged, 2);
     assert_eq!(second.rootd_pid, FAKE_ROOTD_PID);
     assert_eq!(second.service_ready, Some(true));
 
@@ -217,7 +215,7 @@ fn install_and_teardown_the_root_chain_over_the_fake_transport() {
     assert!(!files.contains_key(&config.unit_path()));
     assert!(!files.contains_key(&config.rootd_path()));
     assert!(!files.contains_key(&config.rootinject_path()));
-    assert!(!files.contains_key(&format!("{}/tfhost", config.payload_dir)));
+    assert!(!files.contains_key(&format!("{}/tfhost", config.asset_dir)));
     assert!(!files.contains_key(ROOT_SERVICE_STATUS));
     assert!(
         files.contains_key(&unrelated),
@@ -251,11 +249,11 @@ fn a_root_owned_script_is_replaced_through_a_root_job() {
         .files
         .insert(config.rootd_path(), b"old".to_vec());
     let client = fake.with_config(config.clone());
-    let payload = vec![
-        PayloadFile::new("tfhost", b"host".to_vec()),
-        PayloadFile::new("libtizenforge_root_service.so", b"lib".to_vec()),
+    let assets = vec![
+        AssetFile::new("tfhost", b"host".to_vec()),
+        AssetFile::new("libtizenforge_root_service.so", b"lib".to_vec()),
     ];
-    let report = client.install_root_chain(&payload).unwrap();
+    let report = client.install_root_chain(&assets).unwrap();
     assert_eq!(report.rootd_pid, FAKE_ROOTD_PID);
     assert_eq!(report.service_ready, Some(true));
     let jobs = fake.job_scripts();
@@ -287,7 +285,7 @@ fn the_default_paths_match_the_root_service_and_reconcile_constants() {
         "/run/tizenforge-reconcile.done"
     );
     assert_eq!(DEFAULT_BASE, "/opt/usr/home/owner");
-    assert_eq!(DEFAULT_PAYLOAD_DIR, "/opt/usr/home/owner/tizenforge-root");
+    assert_eq!(DEFAULT_ASSET_DIR, "/opt/usr/home/owner/tizenforge-root");
     let service_source = include_str!("../../tizenforge-root-core/src/service.rs");
     assert!(
         service_source.contains("pub const DEFAULT_SOCKET: &str = \"/run/tizenforge-root.sock\";")

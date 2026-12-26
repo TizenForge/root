@@ -16,24 +16,24 @@
 //!   uid 0.
 //! - `/opt/usr/home/owner/hooks/50-tizenforge.sh` writes
 //!   `/run/tizenforge-reconcile.expected`, removes a stale
-//!   `/run/tizenforge-reconcile.done`, bind-mounts the payload folder read-only on
+//!   `/run/tizenforge-reconcile.done`, bind-mounts the asset folder read-only on
 //!   itself for UEP, and runs the TFR1 root service in a restart loop.
 //!
-//! # Expected payload files
+//! # Expected asset files
 //!
-//! The payload folder defaults to `/opt/usr/home/owner/tizenforge-root` and must
+//! The asset folder defaults to `/opt/usr/home/owner/tizenforge-root` and must
 //! contain these files:
 //!
 //! - `tfhost`: the native Tizen 3 host executable, mode `0755`.
 //! - `libtizenforge_root_service.so`: the TFR1 root service library.
 //! - Optional `run-tfhost`: a wrapper that receives the same arguments as `tfhost`.
 //!   The hook uses it, or `$TIZENFORGE_TFHOST`, when the host is a shared-object-only
-//!   build. Extra shared libraries that the payload needs go into the same folder.
+//!   build. Extra shared libraries that the assets need go into the same folder.
 //!
 //! The hook calls:
 //!
 //! ```text
-//! $PAYLOAD/tfhost --library $PAYLOAD/libtizenforge_root_service.so --base-dir $PAYLOAD \
+//! $ASSET_DIR/tfhost --library $ASSET_DIR/libtizenforge_root_service.so --base-dir $ASSET_DIR \
 //!     --data-dir $BASE/tizenforge-root-data -- /run/tizenforge-root.sock
 //! ```
 //!
@@ -61,7 +61,7 @@ mod transport;
 
 use std::time::Duration;
 
-pub use chain::{InstallReport, PayloadFile, REQUIRED_PAYLOAD_FILES, TeardownReport};
+pub use chain::{AssetFile, InstallReport, REQUIRED_ASSET_FILES, TeardownReport};
 pub use encode::{base64_decode, base64_encode};
 pub use job::{JobOutput, Probe, RootServiceStatus, Status};
 pub use scripts::{Scripts, rootd_script, rootinject_script, rootinject_unit, tizenforge_hook};
@@ -76,8 +76,8 @@ pub const DEFAULT_UNIT_DIR: &str = "/home/owner/.config/systemd/user";
 pub const DEFAULT_UNIT_NAME: &str = "rootinject.service";
 /// The default TizenForge boot hook name in `$BASE/hooks`.
 pub const DEFAULT_HOOK_NAME: &str = "50-tizenforge.sh";
-/// The default payload folder.
-pub const DEFAULT_PAYLOAD_DIR: &str = "/opt/usr/home/owner/tizenforge-root";
+/// The default asset folder.
+pub const DEFAULT_ASSET_DIR: &str = "/opt/usr/home/owner/tizenforge-root";
 /// The TFR1 root service socket.
 pub const ROOT_SERVICE_SOCKET: &str = "/run/tizenforge-root.sock";
 /// The TFR1 root service status file.
@@ -134,8 +134,8 @@ pub struct Config {
     pub unit_name: String,
     /// The TizenForge boot hook name in `$BASE/hooks`.
     pub hook_name: String,
-    /// The payload folder with `tfhost` and `libtizenforge_root_service.so`.
-    pub payload_dir: String,
+    /// The asset folder with `tfhost` and `libtizenforge_root_service.so`.
+    pub asset_dir: String,
     /// The timeout of one appcmd shell command.
     pub command_timeout: Duration,
     /// The default timeout of a root job.
@@ -165,7 +165,7 @@ impl Default for Config {
             unit_dir: DEFAULT_UNIT_DIR.to_string(),
             unit_name: DEFAULT_UNIT_NAME.to_string(),
             hook_name: DEFAULT_HOOK_NAME.to_string(),
-            payload_dir: DEFAULT_PAYLOAD_DIR.to_string(),
+            asset_dir: DEFAULT_ASSET_DIR.to_string(),
             command_timeout: Duration::from_secs(25),
             job_timeout: Duration::from_secs(60),
             rootd_timeout: Duration::from_secs(40),
