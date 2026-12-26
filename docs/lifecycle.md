@@ -10,39 +10,50 @@ The TizenForge Root package has three app entries:
 
 ## Boot hook
 
-The install operation replaces `/opt/etc/parseinfo.sh` with the hook that contains the marker
-`TIZENFORGE-ROOT-HOOK`. The owner app cannot read the vendor file because Smack denies it. A
-root install saves the vendor file as `tizenforge-parseinfo.sh.vendor`, and the owner-context
-sdb-sync-race install overwrites the hook without a backup. The legacy root routes in
-`tizenforge-root-shell` (archive, vddebugmenu and session) and `tizenforge-root-physmap`
-call the shared root hook install when the TizenForge Root package is present, so they also
-save the vendor backup. Removal restores the backup when it exists, or a fallback AWK hook
-that repeats the `/proc/target_version` write. See
-[sdb-sync-race.md](sdb-sync-race.md#vendor-script-and-fallback-restore-hook) for the observed
-vendor script and the UEP reasoning behind the fallback.
+`/opt/etc/parseinfo.sh` is a small shared AWK dispatcher with the marker
+`ROOT-HOOK-DISPATCHER-v1`. Other root tools use the same dispatcher, so TizenForge and Vetro can
+share the boot step. The dispatcher repeats the vendor write to `/proc/target_version` from
+`/etc/prd_info.ini`, then starts each `*.sh` file in `/opt/etc/root-hooks.d/` in name order in
+the background. Its output goes to `/tmp/root-hooks.log`. It starts a hook file with
+`/usr/bin/awk -f` when its first line contains `awk`, and with `/bin/sh <` otherwise. The
+command string avoids the UEP check that refuses an unsigned script file in `/opt`. The
+dispatcher runs only at boot. A hook change needs a restart.
 
-The installation method depends on the TV ([sdb-sync-race.md](sdb-sync-race.md#selection)).
-A build before November 2026 uses the legacy archive or debug menu route. The physmap firmware
-allowlist uses physmap. Other firmware uses the SDB sync race. When the selected method fails,
-the app tries the SDB sync race as the last fallback. Only the SDB sync race fallback cannot
-save the vendor backup.
+Each tool owns one hook file:
 
-Firmware `T-PTMLWWC-1740.x` is monitor-only for physmap. Physmap roots only the current
-process and skips the boot hook. The apps then use the SDB sync race as the fallback.
+- TizenForge owns `/opt/etc/root-hooks.d/50-tizenforge.sh` with the marker
+  `TIZENFORGE-ROOT-HOOK`.
+- Vetro owns `/opt/etc/root-hooks.d/40-vetro.sh` and `41-vetro-persist.sh`.
 
-The hook reads `Build` and `Model` from `/etc/prd_info.ini` and repeats the vendor
-write to `/proc/target_version`. It then gives an embedded, base64-encoded supervisor
-to `/bin/bash -c`. The command string avoids the UEP check that refuses an unsigned
-script file in `/opt`.
+The TizenForge hook file gives the embedded, base64-encoded supervisor to `/bin/bash -c`. The
+supervisor copies `TizenForge.Loader.dll`, `libtfloader.so` and
+`libtizenforge_root_service.so` from the installed package to `/opt/etc/tizenforge-root`. It
+writes the .NET dependencies and runtime configuration for .NET 6 and .NET 3.1. It selects the
+runtime from `corerun`, `/usr/bin/dotnet --list-runtimes` or the runtime folders. It starts the
+.NET host with `corerun` when it is present, with `/usr/bin/dotnet-inhouse` or `/usr/bin/dotnet`
+otherwise. It gives the host `libtizenforge_root_service.so` and the socket path. If the
+service exits, the supervisor sleeps 2 s and starts it again. Service output goes to
+`/opt/etc/tizenforge-root/service.log`.
 
-The supervisor copies `TizenForge.Loader.dll`, `libtfloader.so` and
-`libtizenforge_root_service.so` from the installed package to
-`/opt/etc/tizenforge-root`. It writes the .NET dependencies and runtime configuration
-for .NET 6 and .NET 3.1. It selects the runtime from `corerun`, `/usr/bin/dotnet --list-runtimes`
-or the runtime folders. It starts the .NET host with `corerun` when it is present, with
-`/usr/bin/dotnet-inhouse` or `/usr/bin/dotnet` otherwise. It gives the host
-`libtizenforge_root_service.so` and the socket path. If the service exits, the supervisor
-sleeps 2 s and starts it again. Service output goes to `/opt/etc/tizenforge-root/service.log`.
+The canonical vendor backup is `/opt/etc/parseinfo.sh.vendor`. The home app backup
+`tizenforge-parseinfo.sh.vendor` in the app data folder is kept for older tools. Install
+migrates old hooks and backups:
+
+- A vendor `parseinfo.sh` is saved to the canonical backup.
+- An old single-file `TIZENFORGE-ROOT-HOOK` hook is saved as
+  `tizenforge-parseinfo.sh.previous` in the app data folder.
+- A `VETRO_UPDATE_LOCK_HOOK` or `VETRO_PERSIST_ROOT_HOOK` hook becomes `40-vetro.sh` or
+  `41-vetro-persist.sh`, so Vetro keeps its boot work.
+- An old `.vetro-orig` or `.physmap-orig` backup is used when the canonical backup is missing.
+
+Install writes files with a temporary file and a rename. Repeated installs do not change
+existing files. Install does not overwrite or remove the hook file of another tool.
+
+The owner app cannot write `/opt/etc` or a root-owned hook directory, because of Smack. When
+the hook directory is not usable, the `sdb-sync-race` path writes the old single-file
+`TIZENFORGE-ROOT-HOOK` hook as a bootstrap fallback. It does not replace a single-file hook of
+another tool; it reports an error and asks for a root-capable update. The next root-capable
+install moves the fallback to the shared layout.
 
 ## Installation
 
@@ -51,10 +62,10 @@ with the shared backend rule ([sdb-sync-race.md](sdb-sync-race.md#selection)). T
 routes in `tizenforge-root-shell` install the hook and save the vendor backup through a root
 agent. The UI and the hidden app start that agent through the TV-local SDB loopback. Physmap
 writes the hook and backup in the current process after it becomes root. The `sdb-sync-race`
-method overwrites the hook without a backup and verifies the written hook with SDB `sync:`
-STAT. If the selected method fails, the app tries the SDB sync race. A successful install
-writes `tizenforge-hook.installed` in the app data folder, and a successful restore removes
-it. The host CLI pushes a request file with a random token to
+method writes the shared layout when the hook directory is usable, or the single-file hook
+otherwise, and verifies the written hook with SDB `sync:` STAT when it cannot read it. If the
+selected method fails, the app tries the SDB sync race. A successful install writes
+`tizenforge-hook.installed` in the app data folder, and a successful restore removes it. The host CLI pushes a request file with a random token to
 `/home/owner/share/tmp/sdk_tools/tizenforge-root.bootstrap.request` over SDB, starts
 `<prefix>.root.bootstrap` with `appcmd`, and waits for
 `tizenforge-root.bootstrap.<token>.ok` or `.failed`. The hidden app reads and removes
@@ -77,12 +88,14 @@ every 2 s and reads the status file for the right panel. Host root access uses T
 `EXEC` for app context switches only; host shell commands and file transfers use SSH
 (Root) on port 22.
 
-Removal sends a restore command through the root service. The command copies the
-vendor backup, or decodes the fallback AWK hook, to a temporary file, sets mode `0777`,
-moves it over `/opt/etc/parseinfo.sh` and runs `sync`. The hook is then gone, but the service
-continues until the TV restarts. The UI shows `Removing root`, then `Restart the TV`
-with `Start with TV` set to `Off`. The host CLI `teardown` command runs the same restore
-command over SSH (Root) before it removes the packages.
+Removal sends a restore command through the root service. The command removes only the
+TizenForge hook file `50-tizenforge.sh`. When another tool hook file remains, it leaves the
+shared dispatcher in place. When no hook file remains, it copies the canonical vendor backup,
+the app data backup, or the fallback AWK hook to a temporary file, sets mode `0777`, moves it
+over `/opt/etc/parseinfo.sh`, removes the empty hook directory and runs `sync`. The hook is
+then gone, but the service continues until the TV restarts. The UI shows `Removing root`, then
+`Restart the TV` with `Start with TV` set to `Off`. The host CLI `teardown` command runs the
+same restore command over SSH (Root) before it removes the packages.
 
 ## Failure and recovery
 
